@@ -438,6 +438,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 p.sendMessage("§f/pw kick <玩家> §7- 把自己世界里的人请出去");
                 p.sendMessage("§f/pw who §7- 看自己世界里现在有谁");
                 p.sendMessage("§f/pw setspawn §7- 把当前位置设为世界出生点");
+                p.sendMessage("§f/pw log [条数] §7- 看自己世界最近的进出记录");
                 p.sendMessage("§f/pw delete §7- 删除自己的世界");
                 return true;
             }
@@ -448,6 +449,22 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     create(sender, p.getName(), p);
                 }
                 case "home" -> teleportHome(p);
+                case "log" -> {
+                    String myWorld = homeWorldOf(p.getName());
+                    File ld = dirByName(myWorld);
+                    if (ld == null) {
+                        p.sendMessage("§c你还没有个人世界");
+                        return true;
+                    }
+                    int n = 10;
+                    if (args.length >= 2) {
+                        try {
+                            n = Integer.parseInt(args[1]);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    showWorldLog(p, myWorld, Math.max(1, Math.min(n, 50)));
+                }
                 case "menu" -> openPublicMenu(p);
                 case "visit" -> {
                     if (args.length < 2) { p.sendMessage("§e用法: /pw visit <玩家名>"); return true; }
@@ -562,6 +579,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 sender.sendMessage("§e/pwadmin setspawn <世界名> [x y z] §7给任意世界设出生点");
                 sender.sendMessage("§e/pwadmin assign <世界名> <玩家> §7把世界绑给某个玩家，他 /pw home 直接进");
                 sender.sendMessage("§e/pwadmin goto <世界名> §7进任意世界，不会触发重新生成");
+                sender.sendMessage("§e/pwadmin log <世界名> [条数] §7看某个世界的进出记录");
                 return true;
             }
             String sub = args[0].toLowerCase(Locale.ROOT);
@@ -657,6 +675,17 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                         gp.teleport(lw.getSpawnLocation());
                         sender.sendMessage("§a已进入 " + lw.getName());
                     });
+                }
+                case "log" -> {
+                    if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin log <世界名> [条数]"); return true; }
+                    int n = 10;
+                    if (args.length >= 3) {
+                        try {
+                            n = Integer.parseInt(args[2]);
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                    showWorldLog(sender, args[1].toLowerCase(Locale.ROOT), Math.max(1, Math.min(n, 100)));
                 }
                 case "border" -> {
                     if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin border <边长|off>"); return true; }
@@ -948,6 +977,56 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         } catch (IOException ex) {
             getLogger().warning("写传送记录失败: " + ex);
         }
+        if (isPersonalWorld(to)) {
+            appendWorldLog(to, base, " " + p.getName() + " 进入 来自[ " + from + " ]");
+        }
+        if (isPersonalWorld(from)) {
+            appendWorldLog(from, base, " " + p.getName() + " 离开 前往[ " + to + " ]");
+        }
+    }
+
+    /** 把进出记录写进该世界自己的存档目录 pw-transfers.yml */
+    private void appendWorldLog(String worldName, String time, String line) {
+        File dir = dirByName(worldName);
+        if (dir == null) return;
+        File f = new File(dir, "pw-transfers.yml");
+        YamlConfiguration y = YamlConfiguration.loadConfiguration(f);
+        String key = time;
+        int i = 2;
+        while (y.contains(key)) {
+            key = time + "#" + i++;
+        }
+        y.set(key, line);
+        try {
+            y.save(f);
+        } catch (IOException ex) {
+            getLogger().warning("写世界内部传送记录失败 " + worldName + ": " + ex);
+        }
+    }
+
+    private void showWorldLog(CommandSender sender, String worldName, int limit) {
+        File dir = dirByName(worldName);
+        if (dir == null) {
+            sender.sendMessage("§c没有这个世界: " + worldName);
+            return;
+        }
+        File f = new File(dir, "pw-transfers.yml");
+        if (!f.isFile()) {
+            sender.sendMessage("§7" + dir.getName() + " 还没有进出记录");
+            return;
+        }
+        YamlConfiguration y = YamlConfiguration.loadConfiguration(f);
+        List<String> keys = new ArrayList<>(y.getKeys(false));
+        if (keys.isEmpty()) {
+            sender.sendMessage("§7" + dir.getName() + " 还没有进出记录");
+            return;
+        }
+        keys.sort(Comparator.naturalOrder());
+        int n = Math.max(1, Math.min(limit, keys.size()));
+        sender.sendMessage("§6===== " + dir.getName() + " 最近 " + n + " 条进出 =====");
+        for (int i = keys.size() - 1; i >= keys.size() - n; i--) {
+            sender.sendMessage("§7" + keys.get(i) + " §f" + y.getString(keys.get(i), ""));
+        }
     }
 
     @EventHandler
@@ -1066,7 +1145,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         if (cmd.getName().equalsIgnoreCase("pw")) {
             if (args.length == 1) {
                 for (String s : List.of("create", "home", "visit", "list", "trust", "untrust", "kick", "who",
-                        "setspawn", "delete", "public", "menu")) {
+                        "setspawn", "log", "delete", "public", "menu")) {
                     if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) out.add(s);
                 }
             } else if (args.length == 2 && args[0].equalsIgnoreCase("public")) {
