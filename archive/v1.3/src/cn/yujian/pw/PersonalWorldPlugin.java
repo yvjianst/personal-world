@@ -1,0 +1,401 @@
+/*
+ * Decompiled with CFR 0.152.
+ * 
+ * Could not load the following classes:
+ *  com.bergerkiller.bukkit.mw.WorldConfig
+ *  com.bergerkiller.bukkit.mw.WorldConfigStore
+ *  com.bergerkiller.bukkit.mw.WorldManager
+ *  com.sk89q.worldedit.bukkit.BukkitAdapter
+ *  com.sk89q.worldedit.math.BlockVector3
+ *  com.sk89q.worldguard.WorldGuard
+ *  com.sk89q.worldguard.protection.flags.Flag
+ *  com.sk89q.worldguard.protection.flags.Flags
+ *  com.sk89q.worldguard.protection.flags.StateFlag$State
+ *  com.sk89q.worldguard.protection.managers.RegionManager
+ *  com.sk89q.worldguard.protection.regions.ProtectedCuboidRegion
+ *  com.sk89q.worldguard.protection.regions.ProtectedRegion
+ *  org.bukkit.Bukkit
+ *  org.bukkit.World
+ *  org.bukkit.command.Command
+ *  org.bukkit.command.CommandSender
+ *  org.bukkit.entity.Player
+ *  org.bukkit.event.EventHandler
+ *  org.bukkit.event.EventPriority
+ *  org.bukkit.event.Listener
+ *  org.bukkit.event.player.PlayerCommandPreprocessEvent
+ *  org.bukkit.plugin.Plugin
+ *  org.bukkit.plugin.java.JavaPlugin
+ */
+package cn.yujian.pw;
+
+import com.bergerkiller.bukkit.mw.WorldConfig;
+import com.bergerkiller.bukkit.mw.WorldConfigStore;
+import com.bergerkiller.bukkit.mw.WorldManager;
+import com.sk89q.worldedit.bukkit.BukkitAdapter;
+import com.sk89q.worldedit.math.BlockVector3;
+import com.sk89q.worldguard.WorldGuard;
+import com.sk89q.worldguard.protection.flags.Flag;
+import com.sk89q.worldguard.protection.flags.Flags;
+import com.sk89q.worldguard.protection.flags.StateFlag;
+import com.sk89q.worldguard.protection.managers.RegionManager;
+import com.sk89q.worldguard.protection.regions.ProtectedCuboidRegion;
+import com.sk89q.worldguard.protection.regions.ProtectedRegion;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.FileVisitOption;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileAttribute;
+import java.util.Comparator;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.bukkit.Bukkit;
+import org.bukkit.World;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.java.JavaPlugin;
+
+public class PersonalWorldPlugin
+extends JavaPlugin
+implements Listener {
+    private static final Set<String> RESERVED = Set.of("world", "overworld", "nether", "the_end", "plot51", "plot201", "plot501", "muban", "pw_tmpl");
+    private static final Set<String> BUILD_COMMANDS = Set.of("fawe", "we", "worldedit", "arceon", "ez", "ezedits", "curve", "curvebuilding", "vs", "voxelsniper", "brush", "mask", "pattern", "mat", "paste", "copy", "cut", "schem", "schematic", "up", "cyl", "hcyl", "sphere", "hsphere", "pyramid", "walls", "faces", "move", "stack", "regen", "naturalize", "overlay", "flora");
+    private String template = "muban";
+    private String prefix = "";
+
+    public void onEnable() {
+        this.saveDefaultConfig();
+        this.template = this.getConfig().getString("template", "muban");
+        this.prefix = this.getConfig().getString("prefix", "");
+        this.getLogger().info("\u4e2a\u4eba\u4e16\u754c\u5df2\u542f\u7528 | \u6a21\u677f=" + this.template + " | \u524d\u7f00=" + (this.prefix.isEmpty() ? "(\u65e0\uff0c\u7528\u73a9\u5bb6\u540d)" : this.prefix));
+        Bukkit.getPluginManager().registerEvents((Listener)this, (Plugin)this);
+        Bukkit.getScheduler().runTaskLater((Plugin)this, this::protectExisting, 80L);
+    }
+
+    private void protectExisting() {
+        for (World world : Bukkit.getWorlds()) {
+            String string = world.getName().toLowerCase(Locale.ROOT);
+            if (this.isSystemWorld(string)) continue;
+            this.protectWorld(world, string);
+        }
+    }
+
+    private boolean isSystemWorld(String string) {
+        return RESERVED.contains(string) || string.startsWith("plot");
+    }
+
+    private File worldsDir() {
+        World world = Bukkit.getWorld((String)this.template);
+        if (world != null && world.getWorldFolder().getParentFile() != null) {
+            return world.getWorldFolder().getParentFile();
+        }
+        return new File(Bukkit.getWorldContainer(), "world" + File.separator + "dimensions" + File.separator + "minecraft");
+    }
+
+    private String worldNameOf(String string) {
+        return (this.prefix + string).toLowerCase(Locale.ROOT);
+    }
+
+    private File worldDirOf(String string) {
+        return new File(this.worldsDir(), this.prefix + string);
+    }
+
+    public boolean onCommand(CommandSender commandSender, Command command, String string, String[] stringArray) {
+        if (command.getName().equalsIgnoreCase("pw")) {
+            String string2;
+            if (!(commandSender instanceof Player)) {
+                commandSender.sendMessage("\u00a7c\u8be5\u547d\u4ee4\u53ea\u80fd\u7531\u73a9\u5bb6\u6267\u884c");
+                return true;
+            }
+            Player player = (Player)commandSender;
+            if (stringArray.length == 0) {
+                player.sendMessage("\u00a7e\u7528\u6cd5: \u00a7f/pw create \u00a77\u521b\u5efa \u00a7f| \u00a7f/pw home \u00a77\u56de\u5bb6 \u00a7f| \u00a7f/pw trust <\u73a9\u5bb6> \u00a77\u6388\u6743\u5efa\u9020");
+                return true;
+            }
+            switch (string2 = stringArray[0].toLowerCase(Locale.ROOT)) {
+                case "create": {
+                    if (!player.hasPermission("pw.create")) {
+                        player.sendMessage("\u00a7c\u4f60\u6ca1\u6709\u521b\u5efa\u4e2a\u4eba\u4e16\u754c\u7684\u6743\u9650");
+                        return true;
+                    }
+                    this.create(commandSender, player.getName(), player);
+                    break;
+                }
+                case "home": {
+                    this.teleportHome(player);
+                    break;
+                }
+                case "trust": {
+                    if (stringArray.length < 2) {
+                        player.sendMessage("\u00a7e\u7528\u6cd5: /pw trust <\u73a9\u5bb6>");
+                        return true;
+                    }
+                    String string3 = this.worldNameOf(player.getName());
+                    if (!this.worldDirOf(player.getName()).exists()) {
+                        player.sendMessage("\u00a7c\u4f60\u8fd8\u6ca1\u6709\u4e2a\u4eba\u4e16\u754c\uff0c\u5148 /pw create");
+                        return true;
+                    }
+                    this.grantAccess(string3, stringArray[1]);
+                    player.sendMessage("\u00a7a\u5df2\u6388\u6743 \u00a7f" + stringArray[1] + " \u00a7a\u5728\u4f60\u7684\u4e2a\u4eba\u4e16\u754c\u5efa\u9020");
+                    break;
+                }
+                case "untrust": {
+                    if (stringArray.length < 2) {
+                        player.sendMessage("\u00a7e\u7528\u6cd5: /pw untrust <\u73a9\u5bb6>");
+                        return true;
+                    }
+                    String string4 = this.worldNameOf(player.getName());
+                    this.revokeAccess(string4, stringArray[1]);
+                    player.sendMessage("\u00a7a\u5df2\u64a4\u9500 \u00a7f" + stringArray[1] + " \u00a7a\u7684\u5efa\u9020\u6743\u9650");
+                    break;
+                }
+                default: {
+                    player.sendMessage("\u00a7e\u7528\u6cd5: /pw create | home | trust <\u73a9\u5bb6> | untrust <\u73a9\u5bb6>");
+                }
+            }
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("pwadmin")) {
+            String string5;
+            if (!commandSender.hasPermission("pw.admin")) {
+                commandSender.sendMessage("\u00a7c\u6ca1\u6709\u6743\u9650");
+                return true;
+            }
+            if (stringArray.length < 2) {
+                commandSender.sendMessage("\u00a7e\u7528\u6cd5: /pwadmin create <\u73a9\u5bb6> | delete <\u4e16\u754c\u540d> | protect <\u4e16\u754c\u540d> <\u4e3b\u4eba>");
+                return true;
+            }
+            switch (string5 = stringArray[0].toLowerCase(Locale.ROOT)) {
+                case "create": {
+                    this.create(commandSender, stringArray[1], Bukkit.getPlayerExact((String)stringArray[1]));
+                    break;
+                }
+                case "delete": {
+                    this.deleteWorld(commandSender, stringArray[1].toLowerCase(Locale.ROOT));
+                    break;
+                }
+                case "protect": {
+                    if (stringArray.length < 3) {
+                        commandSender.sendMessage("\u00a7e\u7528\u6cd5: /pwadmin protect <\u4e16\u754c\u540d> <\u4e3b\u4eba>");
+                        return true;
+                    }
+                    World world = Bukkit.getWorld((String)stringArray[1].toLowerCase(Locale.ROOT));
+                    if (world == null) {
+                        commandSender.sendMessage("\u00a7c\u4e16\u754c\u672a\u52a0\u8f7d: " + stringArray[1]);
+                        return true;
+                    }
+                    this.protectWorld(world, stringArray[2]);
+                    commandSender.sendMessage("\u00a7a\u5df2\u4fdd\u62a4 " + world.getName() + "\uff0c\u4e3b\u4eba " + stringArray[2]);
+                    break;
+                }
+                default: {
+                    commandSender.sendMessage("\u00a7e\u7528\u6cd5: /pwadmin create <\u73a9\u5bb6> | delete <\u4e16\u754c\u540d> | protect <\u4e16\u754c\u540d> <\u4e3b\u4eba>");
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void teleportHome(Player player) {
+        WorldConfig worldConfig;
+        String string = this.worldNameOf(player.getName());
+        World world = Bukkit.getWorld((String)string);
+        if (world == null && (worldConfig = WorldConfigStore.getIfExists((String)string)) != null) {
+            world = worldConfig.loadWorld();
+        }
+        if (world == null) {
+            player.sendMessage("\u00a7c\u4f60\u8fd8\u6ca1\u6709\u4e2a\u4eba\u4e16\u754c\uff0c\u4f7f\u7528 /pw create \u521b\u5efa");
+            return;
+        }
+        player.teleport(world.getSpawnLocation());
+        player.sendMessage("\u00a7a\u5df2\u56de\u5230\u4e2a\u4eba\u4e16\u754c");
+    }
+
+    private void create(CommandSender commandSender, String string, Player player) {
+        String string2 = this.worldNameOf(string);
+        if (RESERVED.contains(string2)) {
+            commandSender.sendMessage("\u00a7c\u8be5\u540d\u5b57\u4e0e\u7cfb\u7edf\u4e16\u754c\u51b2\u7a81\uff0c\u65e0\u6cd5\u7528\u4f5c\u4e2a\u4eba\u4e16\u754c");
+            return;
+        }
+        File file = this.worldDirOf(string);
+        if (file.exists()) {
+            commandSender.sendMessage("\u00a7c\u4e16\u754c\u5df2\u5b58\u5728: " + file.getName());
+            return;
+        }
+        File file2 = new File(this.worldsDir(), this.template);
+        if (!file2.isDirectory()) {
+            commandSender.sendMessage("\u00a7c\u6a21\u677f\u4e16\u754c\u4e0d\u5b58\u5728: " + this.template);
+            return;
+        }
+        commandSender.sendMessage("\u00a77\u6b63\u5728\u751f\u6210\u4e2a\u4eba\u4e16\u754c " + string2 + " ...");
+        Bukkit.getScheduler().runTaskAsynchronously((Plugin)this, () -> {
+            try {
+                this.copyDir(file2.toPath(), file.toPath());
+                Files.deleteIfExists(file.toPath().resolve("data").resolve("paper").resolve("metadata.dat"));
+            }
+            catch (Exception exception) {
+                this.getLogger().severe("\u590d\u5236\u4e16\u754c\u5931\u8d25 " + string2 + ": " + String.valueOf(exception));
+                this.deleteQuietly(file);
+                Bukkit.getScheduler().runTask((Plugin)this, () -> commandSender.sendMessage("\u00a7c\u521b\u5efa\u5931\u8d25\uff0c\u8bf7\u67e5\u770b\u63a7\u5236\u53f0"));
+                return;
+            }
+            Bukkit.getScheduler().runTask((Plugin)this, () -> this.finishCreate(commandSender, string2, player));
+        });
+    }
+
+    private void finishCreate(CommandSender commandSender, String string, Player player) {
+        try {
+            WorldConfig worldConfig = WorldConfig.get((String)this.template);
+            WorldConfig worldConfig2 = WorldConfig.get((String)string);
+            worldConfig2.load(worldConfig);
+            worldConfig2.alias = "";
+            World world = worldConfig2.loadWorld();
+            WorldConfigStore.saveAll();
+            if (world == null) {
+                commandSender.sendMessage("\u00a7c\u4e16\u754c\u6587\u4ef6\u5df2\u751f\u6210\uff0c\u4f46\u52a0\u8f7d\u5931\u8d25\uff0c\u8bf7\u67e5\u770b\u63a7\u5236\u53f0");
+                return;
+            }
+            this.protectWorld(world, player != null ? player.getName() : string);
+            commandSender.sendMessage("\u00a7a\u4e2a\u4eba\u4e16\u754c " + string + " \u521b\u5efa\u6210\u529f\uff0c\u5df2\u5f00\u542f\u533a\u57df\u4fdd\u62a4");
+            if (player != null && player.isOnline()) {
+                player.teleport(world.getSpawnLocation());
+            }
+        }
+        catch (Throwable throwable) {
+            this.getLogger().severe("\u52a0\u8f7d\u4e16\u754c\u5931\u8d25 " + string + ": " + String.valueOf(throwable));
+            commandSender.sendMessage("\u00a7c\u52a0\u8f7d\u5931\u8d25: " + throwable.getMessage());
+        }
+    }
+
+    private void protectWorld(World world, String string) {
+        if (Bukkit.getPluginManager().getPlugin("WorldGuard") == null) {
+            return;
+        }
+        try {
+            RegionManager regionManager = WorldGuard.getInstance().getPlatform().getRegionContainer().get(BukkitAdapter.adapt((World)world));
+            if (regionManager == null) {
+                this.getLogger().warning("\u65e0\u6cd5\u83b7\u53d6\u533a\u57df\u7ba1\u7406\u5668: " + world.getName());
+                return;
+            }
+            ProtectedRegion protectedRegion = regionManager.getRegion("__global__");
+            if (protectedRegion == null && (protectedRegion = regionManager.getRegion("personal")) == null) {
+                protectedRegion = new ProtectedCuboidRegion("personal", BlockVector3.at((int)-29999984, (int)world.getMinHeight(), (int)-29999984), BlockVector3.at((int)29999984, (int)world.getMaxHeight(), (int)29999984));
+                regionManager.addRegion(protectedRegion);
+                this.getLogger().info("\u5df2\u521b\u5efa\u5168\u56fe\u4fdd\u62a4\u533a\u57df personal @ " + world.getName());
+            }
+            protectedRegion.setFlag((Flag)Flags.BUILD, (Object)StateFlag.State.DENY);
+            protectedRegion.setFlag((Flag)Flags.PVP, (Object)StateFlag.State.DENY);
+            protectedRegion.setFlag((Flag)Flags.CHEST_ACCESS, (Object)StateFlag.State.DENY);
+            protectedRegion.setFlag((Flag)Flags.USE, (Object)StateFlag.State.DENY);
+            regionManager.save();
+            this.grantAccess(world.getName(), string);
+            this.getLogger().info("\u5df2\u4fdd\u62a4\u4e2a\u4eba\u4e16\u754c " + world.getName() + "\uff0c\u4e3b\u4eba " + string);
+        }
+        catch (Throwable throwable) {
+            this.getLogger().warning("\u4fdd\u62a4\u4e16\u754c\u5931\u8d25 " + world.getName() + ": " + String.valueOf(throwable));
+        }
+    }
+
+    private void grantAccess(String string, String string2) {
+        Bukkit.dispatchCommand((CommandSender)Bukkit.getConsoleSender(), (String)("lp user " + string2 + " permission set worldguard.region.bypass." + string + " true"));
+    }
+
+    private void revokeAccess(String string, String string2) {
+        Bukkit.dispatchCommand((CommandSender)Bukkit.getConsoleSender(), (String)("lp user " + string2 + " permission unset worldguard.region.bypass." + string));
+    }
+
+    private void deleteWorld(CommandSender commandSender, String string) {
+        World world = Bukkit.getWorld((String)string);
+        if (world != null && !WorldManager.unload((World)world)) {
+            commandSender.sendMessage("\u00a7c\u4e16\u754c\u6b63\u5728\u4f7f\u7528\u4e2d\uff0c\u65e0\u6cd5\u5378\u8f7d");
+            return;
+        }
+        if (!WorldManager.deleteWorld((String)string)) {
+            commandSender.sendMessage("\u00a7c\u5220\u9664\u5931\u8d25: " + string);
+            return;
+        }
+        this.revokeAccess(string, string);
+        WorldConfigStore.saveAll();
+        commandSender.sendMessage("\u00a7a\u5df2\u5220\u9664\u4e16\u754c " + string);
+    }
+
+    @EventHandler(priority=EventPriority.LOWEST, ignoreCancelled=true)
+    public void onCommand(PlayerCommandPreprocessEvent playerCommandPreprocessEvent) {
+        int n;
+        Player player = playerCommandPreprocessEvent.getPlayer();
+        if (player.hasPermission("pw.admin")) {
+            return;
+        }
+        World world = player.getWorld();
+        String string = world.getName().toLowerCase(Locale.ROOT);
+        if (this.isSystemWorld(string)) {
+            return;
+        }
+        if (player.hasPermission("worldguard.region.bypass." + string)) {
+            return;
+        }
+        String string2 = playerCommandPreprocessEvent.getMessage().trim();
+        if (string2.startsWith("//")) {
+            playerCommandPreprocessEvent.setCancelled(true);
+            player.sendMessage("\u00a7c\u8fd9\u4e0d\u662f\u4f60\u7684\u4e2a\u4eba\u4e16\u754c\uff0c\u5efa\u7b51\u5de5\u5177\u5df2\u505c\u7528");
+            return;
+        }
+        String string3 = string2.startsWith("/") ? string2.substring(1) : string2;
+        int n2 = string3.indexOf(32);
+        if (n2 > 0) {
+            string3 = string3.substring(0, n2);
+        }
+        if ((n = string3.indexOf(58)) > 0) {
+            string3 = string3.substring(n + 1);
+        }
+        if (BUILD_COMMANDS.contains(string3 = string3.toLowerCase(Locale.ROOT))) {
+            playerCommandPreprocessEvent.setCancelled(true);
+            player.sendMessage("\u00a7c\u8fd9\u4e0d\u662f\u4f60\u7684\u4e2a\u4eba\u4e16\u754c\uff0c\u5efa\u7b51\u5de5\u5177\u5df2\u505c\u7528");
+        }
+    }
+
+    private void copyDir(Path path, Path path2) throws IOException {
+        try (Stream<Path> stream = Files.walk(path, new FileVisitOption[0]);){
+            for (Path path3 : stream::iterator) {
+                Path path4 = path.relativize(path3);
+                Path path5 = path2.resolve(path4.toString());
+                if (Files.isDirectory(path3, new LinkOption[0])) {
+                    Files.createDirectories(path5, new FileAttribute[0]);
+                    continue;
+                }
+                Files.createDirectories(path5.getParent(), new FileAttribute[0]);
+                Files.copy(path3, path5, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
+
+    private void deleteQuietly(File file) {
+        if (!file.exists()) {
+            return;
+        }
+        try (Stream<Path> stream = Files.walk(file.toPath(), new FileVisitOption[0]);){
+            stream.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                }
+                catch (IOException iOException) {
+                    // empty catch block
+                }
+            });
+        }
+        catch (IOException iOException) {
+            // empty catch block
+        }
+    }
+}
+

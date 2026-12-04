@@ -1,0 +1,237 @@
+/*
+ * Decompiled with CFR 0.152.
+ * 
+ * Could not load the following classes:
+ *  com.bergerkiller.bukkit.mw.WorldConfig
+ *  com.bergerkiller.bukkit.mw.WorldConfigStore
+ *  com.bergerkiller.bukkit.mw.WorldManager
+ *  org.bukkit.Bukkit
+ *  org.bukkit.World
+ *  org.bukkit.command.Command
+ *  org.bukkit.command.CommandSender
+ *  org.bukkit.entity.Player
+ *  org.bukkit.plugin.Plugin
+ *  org.bukkit.plugin.java.JavaPlugin
+ */
+package cn.yujian.pw;
+
+import com.bergerkiller.bukkit.mw.WorldConfig;
+import com.bergerkiller.bukkit.mw.WorldConfigStore;
+import com.bergerkiller.bukkit.mw.WorldManager;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.FileVisitOption;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileAttribute;
+import java.util.Comparator;
+import java.util.Locale;
+import java.util.Set;
+import java.util.stream.Stream;
+import org.bukkit.Bukkit;
+import org.bukkit.World;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.java.JavaPlugin;
+
+public class PersonalWorldPlugin
+extends JavaPlugin {
+    private static final Set<String> RESERVED = Set.of("world", "overworld", "plot51", "plot201", "plot501", "muban", "pw_tmpl");
+    private String template = "muban";
+    private String prefix = "pw_";
+
+    public void onEnable() {
+        this.saveDefaultConfig();
+        this.template = this.getConfig().getString("template", "muban");
+        this.prefix = this.getConfig().getString("prefix", "pw_");
+        this.getLogger().info("\u4e2a\u4eba\u4e16\u754c\u5df2\u542f\u7528 | \u6a21\u677f=" + this.template + " | \u524d\u7f00=" + this.prefix);
+    }
+
+    private File worldsDir() {
+        World world = Bukkit.getWorld((String)this.template);
+        if (world != null && world.getWorldFolder().getParentFile() != null) {
+            return world.getWorldFolder().getParentFile();
+        }
+        return new File(Bukkit.getWorldContainer(), "world" + File.separator + "dimensions" + File.separator + "minecraft");
+    }
+
+    private String worldNameOf(String string) {
+        return (this.prefix + string).toLowerCase(Locale.ROOT);
+    }
+
+    public boolean onCommand(CommandSender commandSender, Command command, String string, String[] stringArray) {
+        if (command.getName().equalsIgnoreCase("pw")) {
+            String string2;
+            if (!(commandSender instanceof Player)) {
+                commandSender.sendMessage("\u00a7c\u8be5\u547d\u4ee4\u53ea\u80fd\u7531\u73a9\u5bb6\u6267\u884c");
+                return true;
+            }
+            Player player = (Player)commandSender;
+            if (stringArray.length == 0) {
+                player.sendMessage("\u00a7e\u7528\u6cd5: /pw create  \u521b\u5efa\u4e2a\u4eba\u4e16\u754c | /pw home  \u56de\u5230\u4e2a\u4eba\u4e16\u754c");
+                return true;
+            }
+            switch (string2 = stringArray[0].toLowerCase(Locale.ROOT)) {
+                case "create": {
+                    if (!player.hasPermission("pw.create")) {
+                        player.sendMessage("\u00a7c\u4f60\u6ca1\u6709\u521b\u5efa\u4e2a\u4eba\u4e16\u754c\u7684\u6743\u9650");
+                        return true;
+                    }
+                    this.create(commandSender, player.getName(), player);
+                    break;
+                }
+                case "home": {
+                    this.teleportHome(player);
+                    break;
+                }
+                default: {
+                    player.sendMessage("\u00a7e\u7528\u6cd5: /pw create | /pw home");
+                }
+            }
+            return true;
+        }
+        if (command.getName().equalsIgnoreCase("pwadmin")) {
+            if (!commandSender.hasPermission("pw.admin")) {
+                commandSender.sendMessage("\u00a7c\u6ca1\u6709\u6743\u9650");
+                return true;
+            }
+            if (stringArray.length < 2) {
+                commandSender.sendMessage("\u00a7e\u7528\u6cd5: /pwadmin create <\u73a9\u5bb6> | /pwadmin delete <\u4e16\u754c\u540d>");
+                return true;
+            }
+            String string3 = stringArray[0].toLowerCase(Locale.ROOT);
+            if (string3.equals("create")) {
+                this.create(commandSender, stringArray[1], Bukkit.getPlayerExact((String)stringArray[1]));
+            } else if (string3.equals("delete")) {
+                this.deleteWorld(commandSender, stringArray[1].toLowerCase(Locale.ROOT));
+            } else {
+                commandSender.sendMessage("\u00a7e\u7528\u6cd5: /pwadmin create <\u73a9\u5bb6> | /pwadmin delete <\u4e16\u754c\u540d>");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void teleportHome(Player player) {
+        WorldConfig worldConfig;
+        String string = this.worldNameOf(player.getName());
+        World world = Bukkit.getWorld((String)string);
+        if (world == null && (worldConfig = WorldConfigStore.getIfExists((String)string)) != null) {
+            world = worldConfig.loadWorld();
+        }
+        if (world == null) {
+            player.sendMessage("\u00a7c\u4f60\u8fd8\u6ca1\u6709\u4e2a\u4eba\u4e16\u754c\uff0c\u4f7f\u7528 /pw create \u521b\u5efa");
+            return;
+        }
+        player.teleport(world.getSpawnLocation());
+        player.sendMessage("\u00a7a\u5df2\u56de\u5230\u4e2a\u4eba\u4e16\u754c");
+    }
+
+    private void create(CommandSender commandSender, String string, Player player) {
+        String string2 = this.worldNameOf(string);
+        if (RESERVED.contains(string2)) {
+            commandSender.sendMessage("\u00a7c\u8be5\u540d\u5b57\u4e0e\u7cfb\u7edf\u4e16\u754c\u51b2\u7a81\uff0c\u65e0\u6cd5\u7528\u4f5c\u4e2a\u4eba\u4e16\u754c");
+            return;
+        }
+        File file = new File(this.worldsDir(), string2);
+        if (file.exists()) {
+            commandSender.sendMessage("\u00a7c\u4e16\u754c\u5df2\u5b58\u5728: " + string2);
+            return;
+        }
+        File file2 = new File(this.worldsDir(), this.template);
+        if (!file2.isDirectory()) {
+            commandSender.sendMessage("\u00a7c\u6a21\u677f\u4e16\u754c\u4e0d\u5b58\u5728: " + this.template);
+            return;
+        }
+        commandSender.sendMessage("\u00a77\u6b63\u5728\u751f\u6210\u4e2a\u4eba\u4e16\u754c " + string2 + " ...");
+        Bukkit.getScheduler().runTaskAsynchronously((Plugin)this, () -> {
+            try {
+                this.copyDir(file2.toPath(), file.toPath());
+                Files.deleteIfExists(file.toPath().resolve("data").resolve("paper").resolve("metadata.dat"));
+            }
+            catch (Exception exception) {
+                this.getLogger().severe("\u590d\u5236\u4e16\u754c\u5931\u8d25 " + string2 + ": " + String.valueOf(exception));
+                this.deleteQuietly(file);
+                Bukkit.getScheduler().runTask((Plugin)this, () -> commandSender.sendMessage("\u00a7c\u521b\u5efa\u5931\u8d25\uff0c\u8bf7\u67e5\u770b\u63a7\u5236\u53f0"));
+                return;
+            }
+            Bukkit.getScheduler().runTask((Plugin)this, () -> this.finishCreate(commandSender, string2, player));
+        });
+    }
+
+    private void finishCreate(CommandSender commandSender, String string, Player player) {
+        try {
+            WorldConfig worldConfig = WorldConfig.get((String)this.template);
+            WorldConfig worldConfig2 = WorldConfig.get((String)string);
+            worldConfig2.load(worldConfig);
+            worldConfig2.alias = "";
+            World world = worldConfig2.loadWorld();
+            WorldConfigStore.saveAll();
+            if (world == null) {
+                commandSender.sendMessage("\u00a7c\u4e16\u754c\u6587\u4ef6\u5df2\u751f\u6210\uff0c\u4f46\u52a0\u8f7d\u5931\u8d25\uff0c\u8bf7\u67e5\u770b\u63a7\u5236\u53f0");
+                return;
+            }
+            commandSender.sendMessage("\u00a7a\u4e2a\u4eba\u4e16\u754c " + string + " \u521b\u5efa\u6210\u529f");
+            if (player != null && player.isOnline()) {
+                player.teleport(world.getSpawnLocation());
+            }
+        }
+        catch (Throwable throwable) {
+            this.getLogger().severe("\u52a0\u8f7d\u4e16\u754c\u5931\u8d25 " + string + ": " + String.valueOf(throwable));
+            commandSender.sendMessage("\u00a7c\u52a0\u8f7d\u5931\u8d25: " + throwable.getMessage());
+        }
+    }
+
+    private void deleteWorld(CommandSender commandSender, String string) {
+        World world = Bukkit.getWorld((String)string);
+        if (world != null && !WorldManager.unload((World)world)) {
+            commandSender.sendMessage("\u00a7c\u4e16\u754c\u6b63\u5728\u4f7f\u7528\u4e2d\uff0c\u65e0\u6cd5\u5378\u8f7d");
+            return;
+        }
+        if (!WorldManager.deleteWorld((String)string)) {
+            commandSender.sendMessage("\u00a7c\u5220\u9664\u5931\u8d25: " + string);
+            return;
+        }
+        WorldConfigStore.saveAll();
+        commandSender.sendMessage("\u00a7a\u5df2\u5220\u9664\u4e16\u754c " + string);
+    }
+
+    private void copyDir(Path path, Path path2) throws IOException {
+        try (Stream<Path> stream = Files.walk(path, new FileVisitOption[0]);){
+            for (Path path3 : stream::iterator) {
+                Path path4 = path.relativize(path3);
+                Path path5 = path2.resolve(path4.toString());
+                if (Files.isDirectory(path3, new LinkOption[0])) {
+                    Files.createDirectories(path5, new FileAttribute[0]);
+                    continue;
+                }
+                Files.createDirectories(path5.getParent(), new FileAttribute[0]);
+                Files.copy(path3, path5, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
+
+    private void deleteQuietly(File file) {
+        if (!file.exists()) {
+            return;
+        }
+        try (Stream<Path> stream = Files.walk(file.toPath(), new FileVisitOption[0]);){
+            stream.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                }
+                catch (IOException iOException) {
+                    // empty catch block
+                }
+            });
+        }
+        catch (IOException iOException) {
+            // empty catch block
+        }
+    }
+}
+
