@@ -1,0 +1,688 @@
+package cn.yujian.pw;
+
+import com.bergerkiller.bukkit.mw.WorldConfig;
+import com.bergerkiller.bukkit.mw.WorldConfigStore;
+import com.bergerkiller.bukkit.mw.WorldManager;
+import com.sk89q.worldedit.bukkit.BukkitAdapter;
+import com.sk89q.worldguard.WorldGuard;
+import com.sk89q.worldguard.protection.flags.Flags;
+import com.sk89q.worldguard.protection.flags.StateFlag;
+import com.sk89q.worldguard.protection.managers.RegionManager;
+import com.sk89q.worldguard.protection.regions.ProtectedCuboidRegion;
+import com.sk89q.worldguard.protection.regions.ProtectedRegion;
+import com.sk89q.worldedit.math.BlockVector3;
+import org.bukkit.Bukkit;
+import org.bukkit.Difficulty;
+import org.bukkit.GameMode;
+import org.bukkit.GameRule;
+import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.WorldBorder;
+import org.bukkit.WorldCreator;
+import org.bukkit.WorldType;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.command.TabCompleter;
+import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Stream;
+
+public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabCompleter {
+
+    private static final Set<String> RESERVED = Set.of("world", "overworld", "nether", "the_end",
+            "plot51", "plot201", "plot501", "muban", "pw_tmpl");
+    private static final Set<String> BUILD_COMMANDS = Set.of(
+            "fawe", "we", "worldedit", "arceon", "ez", "ezedits", "curve", "curvebuilding",
+            "vs", "voxelsniper", "brush", "mask", "pattern", "mat", "paste", "copy", "cut",
+            "schem", "schematic", "up", "cyl", "hcyl", "sphere", "hsphere", "pyramid",
+            "walls", "faces", "move", "stack", "regen", "naturalize", "overlay", "flora");
+    private String template = "muban";
+    private String prefix = "";
+    private int idleMinutes = 5;
+    private int borderSize = 1024;
+    private final Map<String, Long> emptySince = new HashMap<>();
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+        template = getConfig().getString("template", "muban");
+        prefix = getConfig().getString("prefix", "");
+        idleMinutes = getConfig().getInt("idle-unload-minutes", 5);
+        borderSize = getConfig().getInt("border-size", 1024);
+        getLogger().info("个人世界已启用 | 模板=" + template + " | 前缀=" + (prefix.isEmpty() ? "(无，用玩家名)" : prefix)
+                + " | 空闲卸载=" + (idleMinutes > 0 ? idleMinutes + "分钟" : "关闭")
+                + " | 边界=" + (borderSize > 0 ? borderSize + "格" : "不设"));
+        Bukkit.getPluginManager().registerEvents(this, this);
+        Bukkit.getScheduler().runTaskLater(this, this::protectExisting, 80L);
+        if (getCommand("pw") != null) getCommand("pw").setTabCompleter(this);
+        if (getCommand("pwadmin") != null) getCommand("pwadmin").setTabCompleter(this);
+        if (idleMinutes > 0) {
+            Bukkit.getScheduler().runTaskTimer(this, this::autoUnload, 20L * 60, 20L * 60);
+        }
+    }
+
+    private void autoUnload() {
+        long now = System.currentTimeMillis();
+        long idleMs = idleMinutes * 60_000L;
+        for (World w : new ArrayList<>(Bukkit.getWorlds())) {
+            String n = w.getName().toLowerCase(Locale.ROOT);
+            if (isSystemWorld(n)) continue;
+            if (!w.getPlayers().isEmpty()) {
+                emptySince.remove(n);
+                continue;
+            }
+            long since = emptySince.computeIfAbsent(n, k -> now);
+            if (now - since >= idleMs) {
+                emptySince.remove(n);
+                if (Bukkit.unloadWorld(w, true)) {
+                    getLogger().info("空闲超时，已卸载世界 " + n + "（/pw home 或 /pw visit 时自动加载）");
+                } else {
+                    getLogger().warning("空闲卸载失败 " + n);
+                }
+            }
+        }
+    }
+
+    private void applyBorder(World w) {
+        if (borderSize <= 0) return;
+        try {
+            WorldBorder b = w.getWorldBorder();
+            b.setCenter(0, 0);
+            b.setSize(borderSize);
+            b.setWarningDistance(0);
+            b.setDamageAmount(0);
+            b.setDamageBuffer(0);
+        } catch (Throwable t) {
+            getLogger().warning("设置建造边界失败 " + w.getName() + ": " + t);
+        }
+    }
+
+    private void protectExisting() {
+        for (World w : Bukkit.getWorlds()) {
+            String n = w.getName().toLowerCase(Locale.ROOT);
+            if (isSystemWorld(n)) continue;
+            protectWorld(w, n);
+            applyBorder(w);
+        }
+    }
+
+    private boolean isSystemWorld(String n) {
+        return RESERVED.contains(n) || n.startsWith("plot");
+    }
+
+    private File worldsDir() {
+        World t = Bukkit.getWorld(template);
+        if (t != null && t.getWorldFolder().getParentFile() != null) {
+            return t.getWorldFolder().getParentFile();
+        }
+        return new File(Bukkit.getWorldContainer(), "world" + File.separator + "dimensions" + File.separator + "minecraft");
+    }
+
+    private String worldNameOf(String playerName) {
+        return (prefix + playerName).toLowerCase(Locale.ROOT);
+    }
+
+    private File worldDirOf(String playerName) {
+        return new File(worldsDir(), prefix + playerName);
+    }
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (cmd.getName().equalsIgnoreCase("pw")) {
+            if (!(sender instanceof Player p)) {
+                sender.sendMessage("§c该命令只能由玩家执行");
+                return true;
+            }
+            if (args.length == 0) {
+                p.sendMessage("§6===== 个人世界 =====");
+                p.sendMessage("§f/pw create §7- 创建你的个人世界");
+                p.sendMessage("§f/pw home §7- 回到自己的世界");
+                p.sendMessage("§f/pw visit <玩家> §7- 进入别人信任你的世界");
+                p.sendMessage("§f/pw list §7- 查看你能进的世界");
+                p.sendMessage("§f/pw trust <玩家> §7- 授权对方进入并建造");
+                p.sendMessage("§f/pw untrust <玩家> §7- 撤销授权并送出世界");
+                p.sendMessage("§f/pw kick <玩家> §7- 把自己世界里的人请出去");
+                p.sendMessage("§f/pw who §7- 看自己世界里现在有谁");
+                p.sendMessage("§f/pw setspawn §7- 把当前位置设为世界出生点");
+                p.sendMessage("§f/pw delete §7- 删除自己的世界");
+                return true;
+            }
+            String sub = args[0].toLowerCase(Locale.ROOT);
+            switch (sub) {
+                case "create" -> {
+                    if (!p.hasPermission("pw.create")) { p.sendMessage("§c你没有创建个人世界的权限"); return true; }
+                    create(sender, p.getName(), p);
+                }
+                case "home" -> teleportHome(p);
+                case "visit" -> {
+                    if (args.length < 2) { p.sendMessage("§e用法: /pw visit <玩家名>"); return true; }
+                    visit(p, args[1]);
+                }
+                case "list" -> listAccessible(p);
+                case "delete" -> deleteSelf(p);
+                case "trust" -> {
+                    if (args.length < 2) { p.sendMessage("§e用法: /pw trust <玩家>"); return true; }
+                    if (!worldDirOf(p.getName()).exists()) { p.sendMessage("§c你还没有个人世界，先 /pw create"); return true; }
+                    String my = worldNameOf(p.getName());
+                    grantAccess(my, args[1]);
+                    p.sendMessage("§a已授权 §f" + args[1] + " §a在你的个人世界建造，对方可用 §f/pw visit " + p.getName() + " §a进入");
+                }
+                case "untrust" -> {
+                    if (args.length < 2) { p.sendMessage("§e用法: /pw untrust <玩家>"); return true; }
+                    String my = worldNameOf(p.getName());
+                    revokeAccess(my, args[1]);
+                    Player target = Bukkit.getPlayerExact(args[1]);
+                    if (target != null && target.getWorld().getName().equalsIgnoreCase(my)) {
+                        target.teleport(mainSpawn());
+                        target.sendMessage("§e" + p.getName() + " 撤销了你在其个人世界的权限，已送回主世界");
+                    }
+                    p.sendMessage("§a已撤销 §f" + args[1] + " §a的建造与进入权限");
+                }
+                case "kick" -> {
+                    if (args.length < 2) { p.sendMessage("§e用法: /pw kick <玩家>"); return true; }
+                    String my = worldNameOf(p.getName());
+                    Player target = Bukkit.getPlayerExact(args[1]);
+                    if (target == null) { p.sendMessage("§c玩家不在线"); return true; }
+                    if (target.getName().equalsIgnoreCase(p.getName())) { p.sendMessage("§c不能请出自己"); return true; }
+                    if (!target.getWorld().getName().equalsIgnoreCase(my)) {
+                        p.sendMessage("§c" + target.getName() + " 不在你的世界里");
+                        return true;
+                    }
+                    target.teleport(mainSpawn());
+                    target.sendMessage("§e你被 " + p.getName() + " 请出了其个人世界");
+                    p.sendMessage("§a已将 §f" + target.getName() + " §a移出你的世界");
+                }
+                case "who" -> {
+                    String my = worldNameOf(p.getName());
+                    java.util.List<String> names = new java.util.ArrayList<>();
+                    for (Player pl : Bukkit.getOnlinePlayers()) {
+                        if (pl.getWorld().getName().equalsIgnoreCase(my)) names.add(pl.getName());
+                    }
+                    if (names.isEmpty()) {
+                        p.sendMessage("§6你的世界里现在没有人");
+                    } else {
+                        p.sendMessage("§6你世界里在线 §f" + names.size() + " §6人: §f" + String.join("§7, §f", names));
+                    }
+                }
+                case "setspawn" -> {
+                    String my = worldNameOf(p.getName());
+                    if (!p.getWorld().getName().equalsIgnoreCase(my)) {
+                        p.sendMessage("§c只能在自己的世界里设置出生点");
+                        return true;
+                    }
+                    Location loc = p.getLocation();
+                    p.getWorld().setSpawnLocation(loc);
+                    p.sendMessage(String.format("§a出生点已设为 §f%d %d %d", loc.getBlockX(), loc.getBlockY(), loc.getBlockZ()));
+                }
+                default -> p.sendMessage("§e输入 §f/pw §e查看全部用法");
+            }
+            return true;
+        }
+
+        if (cmd.getName().equalsIgnoreCase("pwadmin")) {
+            if (!sender.hasPermission("pw.admin")) { sender.sendMessage("§c没有权限"); return true; }
+            if (args.length == 0) {
+                sender.sendMessage("§e/pwadmin create <玩家> §7代建");
+                sender.sendMessage("§e/pwadmin delete <世界名> §7删除");
+                sender.sendMessage("§e/pwadmin protect <世界名> <主人> §7补保护");
+                sender.sendMessage("§e/pwadmin list §7列出所有个人世界");
+                sender.sendMessage("§e/pwadmin unload <世界名> §7卸载省内存");
+                return true;
+            }
+            String sub = args[0].toLowerCase(Locale.ROOT);
+            switch (sub) {
+                case "create" -> {
+                    if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin create <玩家>"); return true; }
+                    create(sender, args[1], Bukkit.getPlayerExact(args[1]));
+                }
+                case "delete" -> {
+                    if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin delete <世界名>"); return true; }
+                    deleteWorld(sender, args[1].toLowerCase(Locale.ROOT));
+                }
+                case "unload" -> {
+                    if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin unload <世界名>"); return true; }
+                    String n = args[1].toLowerCase(Locale.ROOT);
+                    World uw = Bukkit.getWorld(n);
+                    if (uw == null) { sender.sendMessage("§c世界未加载: " + n); return true; }
+                    if (!uw.getPlayers().isEmpty()) { sender.sendMessage("§c还有人在这世界里，无法卸载"); return true; }
+                    if (WorldManager.unload(uw)) sender.sendMessage("§a已卸载 " + n + "，玩家 /pw visit 时会自动加载");
+                    else sender.sendMessage("§c卸载失败: " + n);
+                }
+                case "list" -> listAllWorlds(sender);
+                case "protect" -> {
+                    if (args.length < 3) { sender.sendMessage("§e用法: /pwadmin protect <世界名> <主人>"); return true; }
+                    World w = Bukkit.getWorld(args[1].toLowerCase(Locale.ROOT));
+                    if (w == null) { sender.sendMessage("§c世界未加载: " + args[1]); return true; }
+                    protectWorld(w, args[2]);
+                    applyBorder(w);
+                    sender.sendMessage("§a已保护 " + w.getName() + "，主人 " + args[2]);
+                }
+                default -> sender.sendMessage("§e输入 §f/pwadmin §e查看用法");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void teleportHome(Player p) {
+        String name = worldNameOf(p.getName());
+        World w = Bukkit.getWorld(name);
+        if (w == null && worldDirOf(p.getName()).exists()) {
+            try {
+                w = new WorldCreator(name).createWorld();
+                getLogger().info("按需加载自己的世界 " + name);
+            } catch (Throwable t) {
+                getLogger().severe("加载世界失败 " + name + ": " + t);
+            }
+        }
+        if (w == null) {
+            p.sendMessage("§c你还没有个人世界，使用 /pw create 创建");
+            return;
+        }
+        applyBorder(w);
+        p.teleport(w.getSpawnLocation());
+        p.sendMessage("§a已回到个人世界");
+    }
+
+    private File findWorldDir(String name) {
+        File exact = new File(worldsDir(), prefix + name);
+        if (exact.exists()) return exact;
+        File[] all = worldsDir().listFiles(File::isDirectory);
+        if (all != null) {
+            for (File f : all) {
+                if (f.getName().equalsIgnoreCase(prefix + name)) return f;
+            }
+        }
+        return null;
+    }
+
+    private void visit(Player p, String ownerArg) {
+        File dir = findWorldDir(ownerArg);
+        if (dir == null) {
+            p.sendMessage("§c" + ownerArg + " 还没有个人世界");
+            return;
+        }
+        String ownerName = dir.getName().substring(Math.min(prefix.length(), dir.getName().length()));
+        String wname = worldNameOf(ownerName);
+        boolean allowed = p.hasPermission("pw.admin")
+                || p.hasPermission("pw.visit." + wname)
+                || p.hasPermission("worldguard.region.bypass." + wname);
+        if (!allowed) {
+            p.sendMessage("§c你没有进入 " + ownerName + " 个人世界的权限");
+            p.sendMessage("§7需要对方执行 §f/pw trust " + p.getName());
+            return;
+        }
+        World w = Bukkit.getWorld(wname);
+        if (w == null) {
+            getLogger().info("按需加载世界 " + wname + "（" + p.getName() + " 访问）");
+            try {
+                w = new WorldCreator(wname).createWorld();
+            } catch (Throwable t) {
+                getLogger().severe("加载世界失败 " + wname + ": " + t);
+            }
+        }
+        if (w == null) {
+            p.sendMessage("§c世界加载失败，请联系管理员");
+            return;
+        }
+        applyBorder(w);
+        p.teleport(w.getSpawnLocation());
+        p.sendMessage("§a已进入 §f" + ownerName + " §a的个人世界");
+    }
+
+    private void listAccessible(Player p) {
+        List<String> mine = new ArrayList<>();
+        List<String> others = new ArrayList<>();
+        File[] all = worldsDir().listFiles(File::isDirectory);
+        if (all != null) {
+            for (File d : all) {
+                String dirName = d.getName();
+                String wname = dirName.toLowerCase(Locale.ROOT);
+                if (RESERVED.contains(wname) || wname.startsWith("plot") || wname.startsWith("pw_")) continue;
+                String owner = dirName.substring(Math.min(prefix.length(), dirName.length()));
+                if (owner.equalsIgnoreCase(p.getName())) {
+                    mine.add(dirName);
+                } else if (p.hasPermission("worldguard.region.bypass." + wname)) {
+                    others.add(dirName);
+                }
+            }
+        }
+        p.sendMessage("§6===== 个人世界 =====");
+        for (String n : mine) p.sendMessage("§a[我的] §f" + n + " §7→ /pw home");
+        for (String n : others) p.sendMessage("§e[可访问] §f" + n + " §7→ /pw visit " + n);
+        if (mine.isEmpty() && others.isEmpty()) {
+            p.sendMessage("§7你还没有个人世界，用 §f/pw create §7创建一个");
+        }
+    }
+
+    private void deleteSelf(Player p) {
+        File dir = worldDirOf(p.getName());
+        if (!dir.exists()) {
+            p.sendMessage("§c你还没有个人世界");
+            return;
+        }
+        String name = worldNameOf(p.getName());
+        World w = Bukkit.getWorld(name);
+        if (w != null && !WorldManager.unload(w)) {
+            p.sendMessage("§c世界仍在使用中，无法删除");
+            return;
+        }
+        if (!WorldManager.deleteWorld(name)) {
+            deleteQuietly(dir);
+            getLogger().warning("MyWorlds 删除失败，已手动删除目录: " + dir.getName());
+        }
+        revokeAccess(name, p.getName());
+        WorldConfigStore.saveAll();
+        p.sendMessage("§a已删除你的个人世界，可重新 §f/pw create");
+    }
+
+    @Override
+    public List<String> onTabComplete(CommandSender sender, Command cmd, String alias, String[] args) {
+        List<String> out = new ArrayList<>();
+        if (cmd.getName().equalsIgnoreCase("pw")) {
+            if (args.length == 1) {
+                for (String s : List.of("create", "home", "visit", "list", "trust", "untrust", "kick", "who", "setspawn", "delete")) {
+                    if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) out.add(s);
+                }
+            } else if (args.length == 2 && (args[0].equalsIgnoreCase("visit")
+                    || args[0].equalsIgnoreCase("trust") || args[0].equalsIgnoreCase("untrust")
+                    || args[0].equalsIgnoreCase("kick"))) {
+                String pre = args[1].toLowerCase(Locale.ROOT);
+                File[] all = worldsDir().listFiles(File::isDirectory);
+                if (all != null) {
+                    for (File d : all) {
+                        String n = d.getName();
+                        String w = n.toLowerCase(Locale.ROOT);
+                        if (RESERVED.contains(w) || w.startsWith("plot") || w.startsWith("pw_")) continue;
+                        String owner = n.substring(Math.min(prefix.length(), n.length()));
+                        if (owner.toLowerCase(Locale.ROOT).startsWith(pre)) out.add(owner);
+                    }
+                }
+                if (!args[0].equalsIgnoreCase("visit")) {
+                    for (Player pl : Bukkit.getOnlinePlayers()) {
+                        if (pl.getName().toLowerCase(Locale.ROOT).startsWith(pre)) out.add(pl.getName());
+                    }
+                }
+            }
+        } else if (cmd.getName().equalsIgnoreCase("pwadmin")) {
+            if (args.length == 1) {
+                for (String s : List.of("create", "delete", "protect", "list", "unload")) {
+                    if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) out.add(s);
+                }
+            }
+        }
+        return out;
+    }
+
+    private void create(CommandSender sender, String playerName, Player online) {
+        String name = worldNameOf(playerName);
+        if (RESERVED.contains(name)) {
+            sender.sendMessage("§c该名字与系统世界冲突，无法用作个人世界");
+            return;
+        }
+        File dir = worldDirOf(playerName);
+        if (dir.exists()) {
+            sender.sendMessage("§c世界已存在: " + dir.getName());
+            return;
+        }
+        File src = new File(worldsDir(), template);
+        if (!src.isDirectory()) {
+            sender.sendMessage("§c模板世界不存在: " + template);
+            return;
+        }
+
+        sender.sendMessage("§7正在生成个人世界 " + name + " ...");
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            try {
+                copyDir(src.toPath(), dir.toPath());
+                Files.deleteIfExists(dir.toPath().resolve("data").resolve("paper").resolve("metadata.dat"));
+            } catch (Exception ex) {
+                getLogger().severe("复制世界失败 " + name + ": " + ex);
+                deleteQuietly(dir);
+                Bukkit.getScheduler().runTask(this, () -> sender.sendMessage("§c创建失败，请查看控制台"));
+                return;
+            }
+            Bukkit.getScheduler().runTask(this, () -> finishCreate(sender, name, online));
+        });
+    }
+
+    private void finishCreate(CommandSender sender, String name, Player online) {
+        World world = Bukkit.getWorld(name);
+        if (world == null) {
+            String flat = flatSettings();
+            getLogger().info("[1/3] 开始创建世界 " + name + "，generator-settings=" + flat);
+            try {
+                WorldCreator wc = new WorldCreator(name);
+                wc.environment(World.Environment.NORMAL);
+                wc.type(WorldType.FLAT);
+                if (flat != null && !flat.isEmpty()) {
+                    wc.generatorSettings(flat);
+                }
+                world = wc.createWorld();
+                getLogger().info("[2/3] createWorld 返回: " + (world == null ? "null"
+                        : world.getName() + " | folder=" + world.getWorldFolder().getAbsolutePath()));
+            } catch (Throwable t) {
+                getLogger().severe("[2/3] createWorld 异常: " + t);
+                t.printStackTrace();
+            }
+        } else {
+            getLogger().info("[1/3] 世界已加载，直接使用: " + name);
+        }
+
+        if (world == null) {
+            sender.sendMessage("§c世界创建失败，请查看控制台日志");
+            return;
+        }
+
+        try {
+            world.setDifficulty(Difficulty.PEACEFUL);
+            world.setPVP(false);
+            world.setGameRule(GameRule.DO_MOB_SPAWNING, false);
+            world.setGameRule(GameRule.DO_MOB_LOOT, false);
+            int y = world.getHighestBlockYAt(0, 0) + 1;
+            world.setSpawnLocation(0, y, 0);
+            getLogger().info("[3/3] 世界参数已设置，出生点 0 " + y + " 0");
+        } catch (Throwable t) {
+            getLogger().warning("设置世界参数失败: " + t);
+        }
+
+        try {
+            WorldConfig cfg = WorldConfig.get(name);
+            if (cfg != null) {
+                cfg.alias = "";
+                WorldConfigStore.saveAll();
+                getLogger().info("[3/3] MyWorlds 配置已写入 worlds.yml");
+            } else {
+                getLogger().warning("[3/3] MyWorlds 未注册该世界，worlds.yml 可能没有条目");
+            }
+        } catch (Throwable t) {
+            getLogger().warning("[3/3] 写 MyWorlds 配置失败: " + t);
+        }
+
+        protectWorld(world, online != null ? online.getName() : name);
+        applyBorder(world);
+        sender.sendMessage("§a个人世界 " + name + " 创建成功，已开启区域保护");
+        if (online != null && online.isOnline()) {
+            online.setGameMode(GameMode.CREATIVE);
+            online.teleport(world.getSpawnLocation());
+        }
+    }
+
+    private String flatSettings() {
+        try {
+            File f = new File(Bukkit.getWorldContainer(), "server.properties");
+            java.util.Properties p = new java.util.Properties();
+            try (java.io.InputStream in = new java.io.FileInputStream(f)) {
+                p.load(in);
+            }
+            String g = p.getProperty("generator-settings");
+            return g == null ? "" : g.trim();
+        } catch (Exception e) {
+            getLogger().warning("读取 server.properties 失败: " + e);
+            return "";
+        }
+    }
+
+    private void protectWorld(World world, String ownerName) {
+        if (Bukkit.getPluginManager().getPlugin("WorldGuard") == null) return;
+        try {
+            RegionManager rm = WorldGuard.getInstance().getPlatform().getRegionContainer()
+                    .get(BukkitAdapter.adapt(world));
+            if (rm == null) {
+                getLogger().warning("无法获取区域管理器: " + world.getName());
+                return;
+            }
+            ProtectedRegion g = rm.getRegion("__global__");
+            if (g == null) {
+                g = rm.getRegion("personal");
+                if (g == null) {
+                    g = new ProtectedCuboidRegion("personal",
+                            BlockVector3.at(-29999984, world.getMinHeight(), -29999984),
+                            BlockVector3.at(29999984, world.getMaxHeight(), 29999984));
+                    rm.addRegion(g);
+                    getLogger().info("已创建全图保护区域 personal @ " + world.getName());
+                }
+            }
+            g.setFlag(Flags.BUILD, StateFlag.State.DENY);
+            g.setFlag(Flags.PVP, StateFlag.State.DENY);
+            g.setFlag(Flags.CHEST_ACCESS, StateFlag.State.DENY);
+            g.setFlag(Flags.USE, StateFlag.State.DENY);
+            rm.save();
+            grantAccess(world.getName(), ownerName);
+            getLogger().info("已保护个人世界 " + world.getName() + "，主人 " + ownerName);
+        } catch (Throwable t) {
+            getLogger().warning("保护世界失败 " + world.getName() + ": " + t);
+        }
+    }
+
+    private void grantAccess(String worldName, String playerName) {
+        runLp("lp user " + playerName + " permission set pw.visit." + worldName + " true");
+        runLp("lp user " + playerName + " permission set worldguard.region.bypass." + worldName + " true");
+    }
+
+    private void revokeAccess(String worldName, String playerName) {
+        runLp("lp user " + playerName + " permission unset pw.visit." + worldName);
+        runLp("lp user " + playerName + " permission unset worldguard.region.bypass." + worldName);
+    }
+
+    private void runLp(String cmd) {
+        boolean ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
+        if (!ok) getLogger().warning("LuckPerms 命令未执行成功: " + cmd);
+    }
+
+    private Location mainSpawn() {
+        return Bukkit.getWorlds().get(0).getSpawnLocation();
+    }
+
+    private long dirSize(File dir) {
+        try (Stream<Path> s = Files.walk(dir.toPath())) {
+            return s.filter(Files::isRegularFile).mapToLong(p -> {
+                try { return Files.size(p); } catch (IOException e) { return 0L; }
+            }).sum();
+        } catch (IOException e) {
+            return 0L;
+        }
+    }
+
+    private void listAllWorlds(CommandSender sender) {
+        File[] all = worldsDir().listFiles(File::isDirectory);
+        if (all == null) { sender.sendMessage("§c世界目录读取失败"); return; }
+        List<String> lines = new ArrayList<>();
+        for (File d : all) {
+            String n = d.getName();
+            String w = n.toLowerCase(Locale.ROOT);
+            if (RESERVED.contains(w) || w.startsWith("plot") || w.startsWith("pw_")) continue;
+            World wd = Bukkit.getWorld(w);
+            String state = wd == null ? "§7未加载" : "§a已加载";
+            int online = wd == null ? 0 : wd.getPlayers().size();
+            lines.add(String.format("§f%-16s %s §7| %6.1f MB | §f在线 %d", n, state, dirSize(d) / 1048576.0, online));
+        }
+        sender.sendMessage("§6===== 个人世界总览 (" + lines.size() + ") =====");
+        if (lines.isEmpty()) sender.sendMessage("§7暂无个人世界");
+        for (String l : lines) sender.sendMessage(l);
+    }
+
+    private void deleteWorld(CommandSender sender, String name) {
+        World w = Bukkit.getWorld(name);
+        if (w != null) {
+            if (!WorldManager.unload(w)) {
+                sender.sendMessage("§c世界正在使用中，无法卸载");
+                return;
+            }
+        }
+        if (!WorldManager.deleteWorld(name)) {
+            sender.sendMessage("§c删除失败: " + name);
+            return;
+        }
+        revokeAccess(name, name);
+        WorldConfigStore.saveAll();
+        sender.sendMessage("§a已删除世界 " + name);
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onCommand(PlayerCommandPreprocessEvent e) {
+        Player p = e.getPlayer();
+        if (p.hasPermission("pw.admin")) return;
+        World w = p.getWorld();
+        String n = w.getName().toLowerCase(Locale.ROOT);
+        if (isSystemWorld(n)) return;
+        if (p.hasPermission("worldguard.region.bypass." + n)) return;
+
+        String msg = e.getMessage().trim();
+        if (msg.startsWith("//")) {
+            e.setCancelled(true);
+            p.sendMessage("§c这不是你的个人世界，建筑工具已停用");
+            return;
+        }
+        String label = msg.startsWith("/") ? msg.substring(1) : msg;
+        int sp = label.indexOf(' ');
+        if (sp > 0) label = label.substring(0, sp);
+        int colon = label.indexOf(':');
+        if (colon > 0) label = label.substring(colon + 1);
+        label = label.toLowerCase(Locale.ROOT);
+        if (BUILD_COMMANDS.contains(label)) {
+            e.setCancelled(true);
+            p.sendMessage("§c这不是你的个人世界，建筑工具已停用");
+        }
+    }
+    private void copyDir(Path src, Path dst) throws IOException {
+        try (Stream<Path> stream = Files.walk(src)) {
+            for (Path p : (Iterable<Path>) stream::iterator) {
+                Path rel = src.relativize(p);
+                Path target = dst.resolve(rel.toString());
+                if (Files.isDirectory(p)) {
+                    Files.createDirectories(target);
+                } else {
+                    Files.createDirectories(target.getParent());
+                    Files.copy(p, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+        }
+    }
+
+    private void deleteQuietly(File dir) {
+        if (!dir.exists()) return;
+        try (Stream<Path> s = Files.walk(dir.toPath())) {
+            s.sorted(Comparator.reverseOrder()).forEach(p -> {
+                try { Files.deleteIfExists(p); } catch (IOException ignored) {}
+            });
+        } catch (IOException ignored) {}
+    }
+}

@@ -16,6 +16,8 @@ import org.bukkit.Difficulty;
 import org.bukkit.GameMode;
 import org.bukkit.GameRule;
 import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.WorldBorder;
 import org.bukkit.WorldCreator;
@@ -23,11 +25,17 @@ import org.bukkit.WorldType;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
+import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
@@ -38,6 +46,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -53,11 +62,16 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             "vs", "voxelsniper", "brush", "mask", "pattern", "mat", "paste", "copy", "cut",
             "schem", "schematic", "up", "cyl", "hcyl", "sphere", "hsphere", "pyramid",
             "walls", "faces", "move", "stack", "regen", "naturalize", "overlay", "flora");
+    private static final String MENU_TITLE = "§6公开的个人世界";
+
     private String template = "muban";
     private String prefix = "";
     private int idleMinutes = 5;
     private int borderSize = 1024;
     private final Map<String, Long> emptySince = new HashMap<>();
+    private final Set<String> publicWorlds = new HashSet<>();
+    private File dataFile;
+    private YamlConfiguration data;
 
     @Override
     public void onEnable() {
@@ -66,9 +80,16 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         prefix = getConfig().getString("prefix", "");
         idleMinutes = getConfig().getInt("idle-unload-minutes", 5);
         borderSize = getConfig().getInt("border-size", 1024);
+
+        if (!getDataFolder().exists()) getDataFolder().mkdirs();
+        dataFile = new File(getDataFolder(), "data.yml");
+        data = YamlConfiguration.loadConfiguration(dataFile);
+        publicWorlds.addAll(data.getStringList("public-worlds"));
+
         getLogger().info("个人世界已启用 | 模板=" + template + " | 前缀=" + (prefix.isEmpty() ? "(无，用玩家名)" : prefix)
                 + " | 空闲卸载=" + (idleMinutes > 0 ? idleMinutes + "分钟" : "关闭")
-                + " | 边界=" + (borderSize > 0 ? borderSize + "格" : "不设"));
+                + " | 边界=" + (borderSize > 0 ? borderSize + "格" : "不设")
+                + " | 公开世界=" + publicWorlds.size());
         Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskLater(this, this::protectExisting, 80L);
         if (getCommand("pw") != null) getCommand("pw").setTabCompleter(this);
@@ -143,6 +164,46 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         return new File(worldsDir(), prefix + playerName);
     }
 
+    private String ownerOf(File dir) {
+        String n = dir.getName();
+        return n.length() > prefix.length() ? n.substring(prefix.length()) : n;
+    }
+
+    private File dirByName(String worldName) {
+        File exact = new File(worldsDir(), worldName);
+        if (exact.isDirectory()) return exact;
+        File[] all = worldsDir().listFiles(File::isDirectory);
+        if (all != null) {
+            for (File f : all) {
+                if (f.getName().equalsIgnoreCase(worldName)) return f;
+            }
+        }
+        return null;
+    }
+
+    private boolean isPublic(String worldName) {
+        return publicWorlds.contains(worldName.toLowerCase(Locale.ROOT));
+    }
+
+    private void setPublic(String worldName, boolean value) {
+        String k = worldName.toLowerCase(Locale.ROOT);
+        if (value) {
+            publicWorlds.add(k);
+        } else {
+            publicWorlds.remove(k);
+        }
+        savePublicData();
+    }
+
+    private void savePublicData() {
+        try {
+            data.set("public-worlds", new ArrayList<>(publicWorlds));
+            data.save(dataFile);
+        } catch (IOException e) {
+            getLogger().warning("保存公开世界列表失败: " + e);
+        }
+    }
+
     @Override
     public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (cmd.getName().equalsIgnoreCase("pw")) {
@@ -154,8 +215,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 p.sendMessage("§6===== 个人世界 =====");
                 p.sendMessage("§f/pw create §7- 创建你的个人世界");
                 p.sendMessage("§f/pw home §7- 回到自己的世界");
-                p.sendMessage("§f/pw visit <玩家> §7- 进入别人信任你的世界");
+                p.sendMessage("§f/pw menu §7- 打开公开世界菜单");
+                p.sendMessage("§f/pw visit <玩家> §7- 进入别人的世界（公开直接进，未公开要授权）");
                 p.sendMessage("§f/pw list §7- 查看你能进的世界");
+                p.sendMessage("§f/pw public [on|off] §7- 公开或关闭自己的世界");
                 p.sendMessage("§f/pw trust <玩家> §7- 授权对方进入并建造");
                 p.sendMessage("§f/pw untrust <玩家> §7- 撤销授权并送出世界");
                 p.sendMessage("§f/pw kick <玩家> §7- 把自己世界里的人请出去");
@@ -171,11 +234,36 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     create(sender, p.getName(), p);
                 }
                 case "home" -> teleportHome(p);
+                case "menu" -> openPublicMenu(p);
                 case "visit" -> {
                     if (args.length < 2) { p.sendMessage("§e用法: /pw visit <玩家名>"); return true; }
                     visit(p, args[1]);
                 }
                 case "list" -> listAccessible(p);
+                case "public" -> {
+                    if (!worldDirOf(p.getName()).exists()) {
+                        p.sendMessage("§c你还没有个人世界，先 /pw create");
+                        return true;
+                    }
+                    String my = worldNameOf(p.getName());
+                    boolean target;
+                    if (args.length >= 2) {
+                        String a = args[1].toLowerCase(Locale.ROOT);
+                        if (!a.equals("on") && !a.equals("off") && !a.equals("open") && !a.equals("close")) {
+                            p.sendMessage("§e用法: /pw public [on|off]");
+                            return true;
+                        }
+                        target = a.equals("on") || a.equals("open");
+                    } else {
+                        target = !isPublic(my);
+                    }
+                    setPublic(my, target);
+                    if (target) {
+                        p.sendMessage("§a你的个人世界已公开，所有人可用 §f/pw visit " + p.getName() + " §a或从 §f/pw menu §a进入");
+                    } else {
+                        p.sendMessage("§7你的个人世界已取消公开，只有被你授权的人能进入");
+                    }
+                }
                 case "delete" -> deleteSelf(p);
                 case "trust" -> {
                     if (args.length < 2) { p.sendMessage("§e用法: /pw trust <玩家>"); return true; }
@@ -319,14 +407,15 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             p.sendMessage("§c" + ownerArg + " 还没有个人世界");
             return;
         }
-        String ownerName = dir.getName().substring(Math.min(prefix.length(), dir.getName().length()));
-        String wname = worldNameOf(ownerName);
+        String ownerName = ownerOf(dir);
+        String wname = dir.getName().toLowerCase(Locale.ROOT);
         boolean allowed = p.hasPermission("pw.admin")
+                || isPublic(wname)
                 || p.hasPermission("pw.visit." + wname)
                 || p.hasPermission("worldguard.region.bypass." + wname);
         if (!allowed) {
-            p.sendMessage("§c你没有进入 " + ownerName + " 个人世界的权限");
-            p.sendMessage("§7需要对方执行 §f/pw trust " + p.getName());
+            p.sendMessage("§c" + ownerName + " 的个人世界未公开");
+            p.sendMessage("§7让 TA 输入 §f/pw public on §7公开，或者 §f/pw trust " + p.getName());
             return;
         }
         World w = Bukkit.getWorld(wname);
@@ -344,7 +433,94 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         }
         applyBorder(w);
         p.teleport(w.getSpawnLocation());
-        p.sendMessage("§a已进入 §f" + ownerName + " §a的个人世界");
+        p.sendMessage("§a已进入 §f" + ownerName + " §a的个人世界" + (isPublic(wname) ? " §7(公开)" : ""));
+    }
+
+    private void openPublicMenu(Player p) {
+        List<File> list = new ArrayList<>();
+        File[] dirs = worldsDir().listFiles(File::isDirectory);
+        if (dirs != null) {
+            for (File d : dirs) {
+                String w = d.getName().toLowerCase(Locale.ROOT);
+                if (RESERVED.contains(w) || w.startsWith("plot") || w.startsWith("pw_")) continue;
+                if (isPublic(w)) list.add(d);
+            }
+        }
+        list.sort(Comparator.comparing((File d) -> d.getName().toLowerCase(Locale.ROOT)));
+
+        int rows = Math.max(1, Math.min(6, (list.size() + 8) / 9));
+        Inventory inv = Bukkit.createInventory(null, rows * 9, MENU_TITLE);
+
+        if (list.isEmpty()) {
+            ItemStack info = new ItemStack(Material.BOOK);
+            ItemMeta m = info.getItemMeta();
+            if (m != null) {
+                m.setDisplayName("§7暂时还没有人公开个人世界");
+                m.setLore(List.of("§8在自己世界里输入 /pw public on", "§8世界就会出现在这里"));
+                info.setItemMeta(m);
+            }
+            inv.setItem(4, info);
+        } else {
+            int slot = 0;
+            for (File d : list) {
+                if (slot >= rows * 9) break;
+                String wname = d.getName().toLowerCase(Locale.ROOT);
+                String owner = ownerOf(d);
+                ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+                ItemMeta meta = head.getItemMeta();
+                if (meta instanceof SkullMeta sm) {
+                    try {
+                        OfflinePlayer op = Bukkit.getOfflinePlayer(owner);
+                        sm.setOwningPlayer(op);
+                    } catch (Throwable ignored) {
+                    }
+                    sm.setDisplayName("§f" + owner + " §7的个人世界");
+                    sm.setLore(List.of(
+                            "§7状态: §a公开",
+                            "§7点击传送到这里",
+                            wname
+                    ));
+                    head.setItemMeta(sm);
+                }
+                inv.setItem(slot++, head);
+            }
+        }
+        p.openInventory(inv);
+    }
+
+    @EventHandler
+    public void onMenuClick(InventoryClickEvent e) {
+        if (!(e.getWhoClicked() instanceof Player p)) return;
+        if (!MENU_TITLE.equals(e.getView().getTitle())) return;
+        e.setCancelled(true);
+        ItemStack item = e.getCurrentItem();
+        if (item == null || item.getType() != Material.PLAYER_HEAD) return;
+        ItemMeta meta = item.getItemMeta();
+        if (meta == null || meta.getLore() == null || meta.getLore().isEmpty()) return;
+        List<String> lore = meta.getLore();
+        String wname = lore.get(lore.size() - 1).replaceAll("§.", "").trim().toLowerCase(Locale.ROOT);
+        p.closeInventory();
+        if (!isPublic(wname)) {
+            p.sendMessage("§c这个世界已经取消公开了");
+            return;
+        }
+        World w = Bukkit.getWorld(wname);
+        if (w == null) {
+            try {
+                w = new WorldCreator(wname).createWorld();
+            } catch (Throwable t) {
+                getLogger().severe("加载世界失败 " + wname + ": " + t);
+            }
+        }
+        if (w == null) {
+            p.sendMessage("§c世界加载失败，请联系管理员");
+            return;
+        }
+        applyBorder(w);
+        File dir = dirByName(wname);
+        String owner = dir != null ? ownerOf(dir) : wname;
+        p.teleport(w.getSpawnLocation());
+        p.sendMessage("§a已进入 §f" + owner + " §a的个人世界 §7(公开)");
     }
 
     private void listAccessible(Player p) {
@@ -356,20 +532,27 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 String dirName = d.getName();
                 String wname = dirName.toLowerCase(Locale.ROOT);
                 if (RESERVED.contains(wname) || wname.startsWith("plot") || wname.startsWith("pw_")) continue;
-                String owner = dirName.substring(Math.min(prefix.length(), dirName.length()));
+                String owner = ownerOf(d);
                 if (owner.equalsIgnoreCase(p.getName())) {
                     mine.add(dirName);
-                } else if (p.hasPermission("worldguard.region.bypass." + wname)) {
+                } else if (isPublic(wname) || p.hasPermission("worldguard.region.bypass." + wname)) {
                     others.add(dirName);
                 }
             }
         }
         p.sendMessage("§6===== 个人世界 =====");
-        for (String n : mine) p.sendMessage("§a[我的] §f" + n + " §7→ /pw home");
-        for (String n : others) p.sendMessage("§e[可访问] §f" + n + " §7→ /pw visit " + n);
+        for (String n : mine) {
+            boolean pub = isPublic(n.toLowerCase(Locale.ROOT));
+            p.sendMessage("§a[我的] §f" + n + " §7→ /pw home" + (pub ? " §a[已公开]" : " §8[未公开]"));
+        }
+        for (String n : others) {
+            boolean pub = isPublic(n.toLowerCase(Locale.ROOT));
+            p.sendMessage("§e[可进入] §f" + n + " §7→ /pw visit " + n + (pub ? " §a[公开]" : ""));
+        }
         if (mine.isEmpty() && others.isEmpty()) {
             p.sendMessage("§7你还没有个人世界，用 §f/pw create §7创建一个");
         }
+        p.sendMessage("§8公开的世界也可以直接 /pw menu 打开菜单");
     }
 
     private void deleteSelf(Player p) {
@@ -389,6 +572,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             getLogger().warning("MyWorlds 删除失败，已手动删除目录: " + dir.getName());
         }
         revokeAccess(name, p.getName());
+        setPublic(name, false);
         WorldConfigStore.saveAll();
         p.sendMessage("§a已删除你的个人世界，可重新 §f/pw create");
     }
@@ -398,8 +582,13 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         List<String> out = new ArrayList<>();
         if (cmd.getName().equalsIgnoreCase("pw")) {
             if (args.length == 1) {
-                for (String s : List.of("create", "home", "visit", "list", "trust", "untrust", "kick", "who", "setspawn", "delete")) {
+                for (String s : List.of("create", "home", "visit", "list", "trust", "untrust", "kick", "who",
+                        "setspawn", "delete", "public", "menu")) {
                     if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) out.add(s);
+                }
+            } else if (args.length == 2 && args[0].equalsIgnoreCase("public")) {
+                for (String s : List.of("on", "off")) {
+                    if (s.startsWith(args[1].toLowerCase(Locale.ROOT))) out.add(s);
                 }
             } else if (args.length == 2 && (args[0].equalsIgnoreCase("visit")
                     || args[0].equalsIgnoreCase("trust") || args[0].equalsIgnoreCase("untrust")
@@ -411,7 +600,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                         String n = d.getName();
                         String w = n.toLowerCase(Locale.ROOT);
                         if (RESERVED.contains(w) || w.startsWith("plot") || w.startsWith("pw_")) continue;
-                        String owner = n.substring(Math.min(prefix.length(), n.length()));
+                        String owner = ownerOf(d);
                         if (owner.toLowerCase(Locale.ROOT).startsWith(pre)) out.add(owner);
                     }
                 }
@@ -612,7 +801,8 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             World wd = Bukkit.getWorld(w);
             String state = wd == null ? "§7未加载" : "§a已加载";
             int online = wd == null ? 0 : wd.getPlayers().size();
-            lines.add(String.format("§f%-16s %s §7| %6.1f MB | §f在线 %d", n, state, dirSize(d) / 1048576.0, online));
+            String pub = isPublic(w) ? " §a[公开]" : "";
+            lines.add(String.format("§f%-16s %s%s §7| %6.1f MB | §f在线 %d", n, state, pub, dirSize(d) / 1048576.0, online));
         }
         sender.sendMessage("§6===== 个人世界总览 (" + lines.size() + ") =====");
         if (lines.isEmpty()) sender.sendMessage("§7暂无个人世界");
@@ -632,6 +822,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             return;
         }
         revokeAccess(name, name);
+        setPublic(name, false);
         WorldConfigStore.saveAll();
         sender.sendMessage("§a已删除世界 " + name);
     }
@@ -662,6 +853,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             p.sendMessage("§c这不是你的个人世界，建筑工具已停用");
         }
     }
+
     private void copyDir(Path src, Path dst) throws IOException {
         try (Stream<Path> stream = Files.walk(src)) {
             for (Path p : (Iterable<Path>) stream::iterator) {
