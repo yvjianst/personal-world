@@ -89,7 +89,18 @@ prefix: ""                # 世界目录名前缀，留空就用玩家名
 idle-unload-minutes: 5    # 没人多久后卸载，0 关掉
 border-size: 1024         # 建造边界边长，0 不设
 log-transfers: true       # 记录进出个人世界的传送
+spawn: "0,-60,0"          # 世界加载后的出生点
 ```
+
+## 导入现成世界
+
+单机存档直接复制成 `world/dimensions/minecraft/<玩家名>`，然后 `/mw load <名字>`，或者让玩家 `/pw home` 拉起来。世界一加载，插件会自动做三件事：
+
+1. 删掉 `data/paper/metadata.dat`，免得世界 UUID 和别处重复
+2. 补 WorldGuard 全图保护，给主人设好 `pw.visit` 和 `region.bypass`
+3. 把出生点设成 `spawn` 配置的值，默认 `0,-60,0`
+
+所以导入之后不用再手动 `/pwadmin protect` 和 `/pw setspawn`。
 
 ## 传送记录
 

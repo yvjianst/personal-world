@@ -15,3 +15,6 @@ border-size: 1024
 
 # 记录玩家进出个人世界的传送，写进 transfers.yml，true/false
 log-transfers: true
+
+# 个人世界加载后的出生点，格式 x,y,z
+spawn: "0,-60,0"

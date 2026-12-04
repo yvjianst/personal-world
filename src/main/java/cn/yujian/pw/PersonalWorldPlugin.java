@@ -33,6 +33,7 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.world.WorldLoadEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -78,6 +79,9 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private boolean logTransfers = true;
     private File transferFile;
     private YamlConfiguration transferData;
+    private int spawnX = 0;
+    private int spawnY = -60;
+    private int spawnZ = 0;
 
     @Override
     public void onEnable() {
@@ -95,6 +99,18 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         logTransfers = getConfig().getBoolean("log-transfers", true);
         transferFile = new File(getDataFolder(), "transfers.yml");
         transferData = YamlConfiguration.loadConfiguration(transferFile);
+
+        String sp = getConfig().getString("spawn", "0,-60,0");
+        String[] sps = sp == null ? new String[0] : sp.split(",");
+        if (sps.length >= 3) {
+            try {
+                spawnX = Integer.parseInt(sps[0].trim());
+                spawnY = Integer.parseInt(sps[1].trim());
+                spawnZ = Integer.parseInt(sps[2].trim());
+            } catch (NumberFormatException ex) {
+                getLogger().warning("spawn 配置格式不对，用默认 0,-60,0");
+            }
+        }
 
         getLogger().info("个人世界已启用 | 模板=" + template + " | 前缀=" + (prefix.isEmpty() ? "(无，用玩家名)" : prefix)
                 + " | 空闲卸载=" + (idleMinutes > 0 ? idleMinutes + "分钟" : "关闭")
@@ -545,6 +561,39 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             it.setItemMeta(m);
         }
         return it;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onWorldLoad(WorldLoadEvent e) {
+        World w = e.getWorld();
+        String n = w.getName().toLowerCase(Locale.ROOT);
+        if (isSystemWorld(n)) return;
+        File dir = dirByName(n);
+        if (dir == null) return;
+        Bukkit.getScheduler().runTask(this, () -> {
+            if (Bukkit.getWorld(w.getName()) == null) return;
+            finishLoad(w, dir);
+        });
+    }
+
+    private void finishLoad(World world, File dir) {
+        String n = world.getName().toLowerCase(Locale.ROOT);
+        try {
+            Path meta = dir.toPath().resolve("data").resolve("paper").resolve("metadata.dat");
+            if (Files.deleteIfExists(meta)) {
+                getLogger().info("世界加载后已清理元数据 " + n);
+            }
+        } catch (IOException ex) {
+            getLogger().warning("清理元数据失败 " + n + ": " + ex.getMessage());
+        }
+        protectWorld(world, ownerOf(dir));
+        applyBorder(world);
+        try {
+            world.setSpawnLocation(spawnX, spawnY, spawnZ);
+            getLogger().info("世界加载收尾完成 " + n + "，出生点 " + spawnX + " " + spawnY + " " + spawnZ);
+        } catch (Throwable t) {
+            getLogger().warning("设置出生点失败 " + n + ": " + t);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)

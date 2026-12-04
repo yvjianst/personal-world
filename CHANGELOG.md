@@ -2,6 +2,13 @@
 
 从 1.0 到 1.7 一共八版，都是 2026 年 12 月 3 日到 4 日这一晚上改出来的。记一下每版动了什么。
 
+## 1.12
+
+- 监听世界加载事件，个人世界一被加载就自动收尾，不再需要手动补步骤
+- 自动删 `data/paper/metadata.dat`，避免 UUID 冲突导致下次加载失败
+- 自动补 WorldGuard 全图保护，并给主人设好 `pw.visit` 和 `region.bypass`
+- 自动把出生点设成配置里的 `spawn`，默认 `0,-60,0`
+
 ## 1.11
 
 - 玩家进出个人世界的传送写进 `plugins/PersonalWorld/transfers.yml`
