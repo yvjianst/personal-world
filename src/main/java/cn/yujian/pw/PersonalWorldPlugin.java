@@ -39,6 +39,10 @@ import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.world.WorldLoadEvent;
+import org.bukkit.event.player.PlayerChangedWorldEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.permissions.PermissionAttachment;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -75,6 +79,18 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private static final String MENU_TITLE = "§6公开的个人世界";
     /** 正在生成世界中的玩家，防止菜单连点重复创建 */
     private final java.util.Set<String> creating = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** 个人世界里临时挂上的建筑工具权限，离开世界就撤掉，不写进 LuckPerms */
+    private final Map<java.util.UUID, PermissionAttachment> buildAttachments = new HashMap<>();
+    /** 个人世界内开放的建筑工具权限，和地皮包同一套节点 */
+    private static final List<String> BUILD_NODES = List.of(
+            "fawe.permpack.basic", "fawe.voxelbrush",
+            "axiom.use", "axiom.build.*", "axiom.editor.*", "axiom.tool.*",
+            "axiom.builder_tool.*", "axiom.capability.*", "axiom.chunk.*",
+            "axiom.player.*", "axiom.entity.*",
+            "arceon.basic", "arceon.intermediate", "arceon.advanced",
+            "ezedits.permpack.basic", "ezedits.permpack.intermediate", "ezedits.permpack.advanced",
+            "CurveBuilding.bc", "CurveBuilding.pos",
+            "bettergopaint.use", "headdb.basic", "debugstickpro.basic");
     private static final String READY_MARK = ".pw-ready";
     private static final String IMPORT_MARK = ".pw-imported";
 
@@ -235,6 +251,58 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         }
     }
 
+    /**
+     * 进入个人世界时给主人或被信任者挂上建筑工具权限，离开世界立刻收回。
+     * 权限只存在于 Bukkit 的附件里，不写进 LuckPerms，所以不会漏到其他世界，
+     * 世界数量多了也不会在权限库里堆一堆动态节点。
+     */
+    private void applyBuildAccess(Player p) {
+        removeBuildAccess(p);
+        if (p == null || !p.isOnline()) return;
+        World w = p.getWorld();
+        String n = w.getName().toLowerCase(Locale.ROOT);
+        if (isSystemWorld(n)) return;
+        if (dirByName(n) == null) return;
+        if (!canBuildIn(p, n)) return;
+        try {
+            PermissionAttachment att = p.addAttachment(this);
+            for (String node : BUILD_NODES) att.setPermission(node, true);
+            p.recalculatePermissions();
+            buildAttachments.put(p.getUniqueId(), att);
+            getLogger().info("建筑权限已挂载 " + p.getName() + " @" + n
+                    + "，自检 fawe=" + p.hasPermission("fawe.permpack.basic")
+                    + " axiom=" + p.hasPermission("axiom.use")
+                    + " arceon=" + p.hasPermission("arceon.basic"));
+            p.sendMessage("§a本世界建筑工具已启用");
+        } catch (Throwable t) {
+            getLogger().warning("挂建筑权限失败 " + p.getName() + ": " + t);
+        }
+    }
+
+    /** 主人、信任名单里的人，或者手上已经有这个世界的 bypass 权限 */
+    private boolean canBuildIn(Player p, String worldName) {
+        String owner = worldOwners.get(worldName);
+        if (owner != null && owner.equalsIgnoreCase(p.getName())) return true;
+        List<String> tr = worldTrusted.get(worldName);
+        if (tr != null) {
+            for (String t : tr) {
+                if (t.equalsIgnoreCase(p.getName())) return true;
+            }
+        }
+        return p.hasPermission("worldguard.region.bypass." + worldName);
+    }
+
+    private void removeBuildAccess(Player p) {
+        if (p == null) return;
+        PermissionAttachment att = buildAttachments.remove(p.getUniqueId());
+        if (att == null) return;
+        try {
+            p.removeAttachment(att);
+            p.recalculatePermissions();
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** 按当前配置起后台任务，reload 时先把旧的停掉再起 */
     private void startTasks() {
         if (reconcileTask != null) reconcileTask.cancel();
@@ -257,6 +325,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 getLogger().warning("保存传送记录失败: " + e);
             }
         }
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            removeBuildAccess(p);
+        }
+        buildAttachments.clear();
     }
 
     private void autoUnload() {
@@ -1305,6 +1377,24 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerChangeWorld(PlayerChangedWorldEvent e) {
+        Player p = e.getPlayer();
+        removeBuildAccess(p);
+        Bukkit.getScheduler().runTaskLater(this, () -> applyBuildAccess(p), 5L);
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPlayerJoin(PlayerJoinEvent e) {
+        Player p = e.getPlayer();
+        Bukkit.getScheduler().runTaskLater(this, () -> applyBuildAccess(p), 40L);
+    }
+
+    @EventHandler
+    public void onPlayerQuit(PlayerQuitEvent e) {
+        removeBuildAccess(e.getPlayer());
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onWorldLoad(WorldLoadEvent e) {
         World w = e.getWorld();
         String n = w.getName().toLowerCase(Locale.ROOT);
@@ -1333,6 +1423,9 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             getLogger().warning("清理元数据失败 " + n + ": " + ex.getMessage());
         }
         applyWorldRules(world);
+        for (Player inside : world.getPlayers()) {
+            applyBuildAccess(inside);
+        }
         protectWorld(world, worldOwners.getOrDefault(n, ownerOf(dir)));
         applyBorder(world);
         try {
@@ -1754,6 +1847,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         List<String> list = worldTrusted.computeIfAbsent(key, k -> new ArrayList<>());
         if (list.stream().noneMatch(n -> n.equalsIgnoreCase(playerName))) list.add(playerName);
         syncWorldEntry(key);
+        Player online = Bukkit.getPlayerExact(playerName);
+        if (online != null && online.getWorld().getName().equalsIgnoreCase(key)) {
+            Bukkit.getScheduler().runTaskLater(this, () -> applyBuildAccess(online), 2L);
+        }
     }
 
     private void revokeAccess(String worldName, String playerName) {
@@ -1766,6 +1863,13 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             if (list.isEmpty()) worldTrusted.remove(key);
         }
         syncWorldEntry(key);
+        Player online = Bukkit.getPlayerExact(playerName);
+        if (online != null && online.getWorld().getName().equalsIgnoreCase(key)) {
+            Bukkit.getScheduler().runTaskLater(this, () -> {
+                removeBuildAccess(online);
+                applyBuildAccess(online);
+            }, 2L);
+        }
     }
 
     private void runLp(String cmd) {

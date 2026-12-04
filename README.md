@@ -81,12 +81,32 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 | 节点 | 默认 | 说明 |
 |---|---|---|
-| `pw.create` | true | 能不能建房 |
+| `pw.create` | false | 能不能建房。建筑师及以上在 LuckPerms 里授予，玩家组要单独开 |
 | `pw.admin` | op | 管理命令，同时跳过建筑工具拦截 |
 | `pw.visit.<世界名>` | 动态 | 能不能进某个世界 |
 | `worldguard.region.bypass.<世界名>` | 动态 | 那个世界里的建造权 |
 
 `/pw trust` 一次给后两个，`/pw untrust` 一起撤。
+
+### 个人世界里的建筑工具
+
+世界名跟着玩家走，没法预先在权限组里写 `world=<世界名>`。所以 1.25 起改成运行时挂载：人进到自己的或受信任的世界，插件给这个玩家挂一份权限附件，进去时开、出来时收。
+
+挂的是一整套建筑权限，和地皮世界那套基本对齐：
+
+```
+fawe.permpack.basic  fawe.voxelbrush
+axiom.use  axiom.build.*  axiom.editor.*  axiom.tool.*  axiom.builder_tool.*
+axiom.capability.*  axiom.chunk.*  axiom.player.*  axiom.entity.*
+arceon.basic  arceon.intermediate  arceon.advanced
+ezedits.permpack.basic  ezedits.permpack.intermediate  ezedits.permpack.advanced
+CurveBuilding.bc  CurveBuilding.pos  bettergopaint.use
+headdb.basic  debugstickpro.basic
+```
+
+三个地方会触发判定：换世界（5 tick 后）、进服（40 tick 后，等世界就绪）、下线（直接收）。插件关闭时统一清一遍。
+
+附件不写 LuckPerms，世界删了也不会留垃圾节点。挂载时打一行日志，把 fawe、axiom、arceon 的实际取值写出来，方便排查附件是不是真生效。
 
 ## 配置
 

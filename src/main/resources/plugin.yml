@@ -1,5 +1,5 @@
 name: PersonalWorld
-version: '1.24'
+version: '1.25'
 main: cn.yujian.pw.PersonalWorldPlugin
 api-version: '1.21'
 depend: [My_Worlds]
@@ -15,8 +15,8 @@ commands:
     usage: /pwadmin create <玩家>|delete <世界名>|protect <世界名> <主人>
 permissions:
   pw.create:
-    description: 允许创建个人世界
-    default: true
+    description: 允许创建个人世界（默认关闭，建筑师及以上在 LuckPerms 里授予）
+    default: false
   pw.admin:
     description: 个人世界管理员
     default: op
