@@ -74,6 +74,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | `/pwadmin goto <世界名>` | 直接传送进任意世界，不用记坐标 |
 | `/pwadmin log <世界名> [条数]` | 看任意世界的进出记录，最多 100 |
 | `/pwadmin info <世界名>` | 看世界的档案：管理者、home 归属、信任者、公开、出生点、大小 |
+| `/pwadmin reload` | 重读 config.yml 与 data.yml，改完即生效，不用重启 |
 
 ## 权限
 

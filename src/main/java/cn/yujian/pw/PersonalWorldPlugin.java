@@ -39,6 +39,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
@@ -89,18 +90,46 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private final Map<String, List<String>> worldTrusted = new HashMap<>();
     /** 玩家名小写 -> 世界名，保证一个人只有一个 pw home */
     private final Map<String, String> playerHome = new HashMap<>();
+    private BukkitTask reconcileTask;
+    private BukkitTask autoUnloadTask;
 
     @Override
     public void onEnable() {
+        loadSettings();
+        getLogger().info("个人世界已启用 | 模板=" + template + " | 前缀=" + (prefix.isEmpty() ? "(无，用玩家名)" : prefix)
+                + " | 空闲卸载=" + (idleMinutes > 0 ? idleMinutes + "分钟" : "关闭")
+                + " | 边界=" + (borderSize > 0 ? borderSize + "格" : "不设")
+                + " | 公开世界=" + publicWorlds.size()
+                + " | 传送记录=" + (logTransfers ? "开" : "关"));
+        Bukkit.getPluginManager().registerEvents(this, this);
+        Bukkit.getScheduler().runTaskLater(this, this::protectExisting, 80L);
+        Bukkit.getScheduler().runTaskLater(this, this::reconcileWorldEntries, 100L);
+        if (getCommand("pw") != null) getCommand("pw").setTabCompleter(this);
+        if (getCommand("pwadmin") != null) getCommand("pwadmin").setTabCompleter(this);
+        startTasks();
+    }
+
+    /** 读 config.yml 和 data.yml，插件启动和 /pwadmin reload 都走这里 */
+    private void loadSettings() {
         saveDefaultConfig();
+        reloadConfig();
         template = getConfig().getString("template", "muban");
         prefix = getConfig().getString("prefix", "");
         idleMinutes = getConfig().getInt("idle-unload-minutes", 5);
         borderSize = getConfig().getInt("border-size", 0);
+        logTransfers = getConfig().getBoolean("log-transfers", true);
 
         if (!getDataFolder().exists()) getDataFolder().mkdirs();
         dataFile = new File(getDataFolder(), "data.yml");
         data = YamlConfiguration.loadConfiguration(dataFile);
+
+        publicWorlds.clear();
+        worldSpawns.clear();
+        worldOwners.clear();
+        worldTrusted.clear();
+        playerHome.clear();
+        emptySince.clear();
+
         publicWorlds.addAll(data.getStringList("public-worlds"));
         if (data.isConfigurationSection("spawns")) {
             for (String k : data.getConfigurationSection("spawns").getKeys(false)) {
@@ -109,7 +138,8 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         }
         if (data.isConfigurationSection("owners")) {
             for (String k : data.getConfigurationSection("owners").getKeys(false)) {
-                worldOwners.put(k.toLowerCase(Locale.ROOT), data.getString("owners." + k));
+                String v = data.getString("owners." + k);
+                if (v != null && !v.isEmpty()) worldOwners.put(k.toLowerCase(Locale.ROOT), v);
             }
         }
         if (data.isConfigurationSection("worlds")) {
@@ -126,10 +156,13 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             }
         }
 
-        logTransfers = getConfig().getBoolean("log-transfers", true);
         transferFile = new File(getDataFolder(), "transfers.yml");
         transferData = YamlConfiguration.loadConfiguration(transferFile);
 
+        spawnAuto = false;
+        spawnX = 0;
+        spawnY = -60;
+        spawnZ = 0;
         String sp = getConfig().getString("spawn", "auto");
         if (sp != null && sp.trim().equalsIgnoreCase("auto")) {
             spawnAuto = true;
@@ -148,20 +181,18 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 spawnAuto = true;
             }
         }
+    }
 
-        getLogger().info("个人世界已启用 | 模板=" + template + " | 前缀=" + (prefix.isEmpty() ? "(无，用玩家名)" : prefix)
-                + " | 空闲卸载=" + (idleMinutes > 0 ? idleMinutes + "分钟" : "关闭")
-                + " | 边界=" + (borderSize > 0 ? borderSize + "格" : "不设")
-                + " | 公开世界=" + publicWorlds.size()
-                + " | 传送记录=" + (logTransfers ? "开" : "关"));
-        Bukkit.getPluginManager().registerEvents(this, this);
-        Bukkit.getScheduler().runTaskLater(this, this::protectExisting, 80L);
-        Bukkit.getScheduler().runTaskLater(this, this::reconcileWorldEntries, 100L);
-        Bukkit.getScheduler().runTaskTimer(this, this::reconcileWorldEntries, 200L, 20L * 60);
-        if (getCommand("pw") != null) getCommand("pw").setTabCompleter(this);
-        if (getCommand("pwadmin") != null) getCommand("pwadmin").setTabCompleter(this);
+    /** 按当前配置起后台任务，reload 时先把旧的停掉再起 */
+    private void startTasks() {
+        if (reconcileTask != null) reconcileTask.cancel();
+        reconcileTask = Bukkit.getScheduler().runTaskTimer(this, this::reconcileWorldEntries, 20L * 60, 20L * 60);
+        if (autoUnloadTask != null) {
+            autoUnloadTask.cancel();
+            autoUnloadTask = null;
+        }
         if (idleMinutes > 0) {
-            Bukkit.getScheduler().runTaskTimer(this, this::autoUnload, 20L * 60, 20L * 60);
+            autoUnloadTask = Bukkit.getScheduler().runTaskTimer(this, this::autoUnload, 20L * 60, 20L * 60);
         }
     }
 
@@ -765,6 +796,15 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     saveWorldSpawn(wn, x, y, z);
                     sender.sendMessage("§a已把 " + wn + " 的出生点设为 " + x + " " + y + " " + z);
                 }
+                case "reload" -> {
+                    loadSettings();
+                    startTasks();
+                    sender.sendMessage("§a配置与数据已重载：世界档案 " + worldOwners.size()
+                            + " 个（管理者），公开世界 " + publicWorlds.size()
+                            + " 个，出生点记录 " + worldSpawns.size()
+                            + " 条，信任名单 " + worldTrusted.size() + " 份");
+                    getLogger().info("已热重载 config.yml 与 data.yml，世界档案 " + worldOwners.size() + " 个");
+                }
                 case "assign" -> {
                     if (args.length < 3) { sender.sendMessage("§e用法: /pwadmin assign <世界名> <玩家>"); return true; }
                     String an = args[1].toLowerCase(Locale.ROOT);
@@ -1327,7 +1367,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             }
         } else if (cmd.getName().equalsIgnoreCase("pwadmin")) {
             if (args.length == 1) {
-                for (String s : List.of("create", "delete", "protect", "list", "unload",
+                for (String s : List.of("create", "delete", "protect", "list", "unload", "reload",
                         "border", "setspawn", "assign", "goto", "log", "info")) {
                     if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) out.add(s);
                 }
