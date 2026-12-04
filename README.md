@@ -45,6 +45,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | `/pw kick <玩家>` | 把人请出你的世界，不撤权限 |
 | `/pw who` | 看自己世界里现在有谁 |
 | `/pw setspawn` | 脚下设为世界出生点 |
+| `/pw log [条数]` | 看自己世界的进出记录，默认 10 条，最多 50 |
 | `/pw delete` | 删掉自己的世界 |
 
 ## 公开世界
@@ -69,6 +70,10 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | `/pwadmin unload <世界名>` | 手动卸载省内存 |
 | `/pwadmin border <边长|off>` | 给所有个人世界开/关建造边界，立即生效并写回配置 |
 | `/pwadmin setspawn <世界名> [x y z]` | 给任意世界设出生点，不带坐标就用自己脚下，存进 data.yml |
+| `/pwadmin assign <世界名> <玩家>` | 把世界指给某个玩家，顺便解掉他原来绑的旧世界 |
+| `/pwadmin goto <世界名>` | 直接传送进任意世界，不用记坐标 |
+| `/pwadmin log <世界名> [条数]` | 看任意世界的进出记录，最多 100 |
+| `/pwadmin info <世界名>` | 看世界的档案：管理者、home 归属、信任者、公开、出生点、大小 |
 
 ## 权限
 
@@ -93,6 +98,22 @@ border-size: 0            # 建造边界边长，默认 0 不设；管理员用 
 log-transfers: true       # 记录进出个人世界的传送
 spawn: "auto"             # 世界加载后的出生点；auto 取地表，也可写 x,y,z
 ```
+
+`plugins/PersonalWorld/data.yml` 存每个世界的档案，跟世界目录自动对齐：
+
+```yaml
+owners:
+  caper: CaperQwQ         # 世界管理者
+spawns:
+  caper: 135,63,56        # 单独设过的出生点
+worlds:
+  caper:
+    owner: CaperQwQ
+    home-of: caperqwq     # 这个世界的 home 属于谁，一个玩家只绑一个
+    trusted: []           # 信任者，能进能建
+```
+
+世界一加载就会登记，之后每分钟对一次账：目录里新冒出来的世界自动补上，目录被删掉的世界连同管理者、出生点、公开状态、home 绑定一起清掉。所以手动往 `world/dimensions/minecraft` 里丢一个世界，或者手动删一个，配置都会自己跟过去，不用改 yml。
 
 ## 导入现成世界
 
@@ -124,6 +145,8 @@ spawn: "auto"             # 世界加载后的出生点；auto 取地表，也�
 ```
 
 只在源世界或目标世界是个人世界时才记，主世界之间来回不记。同一秒多次会自动加 `#2`、`#3` 后缀。不想要就把 `log-transfers` 设成 false。
+
+除了全局这份，每次有人进出某个个人世界，还会往那个世界自己的目录里写一份 `pw-transfers.yml`，跟存档一起走。主人用 `/pw log` 看自己世界的，管理员用 `/pwadmin log <世界名>` 看别人的。
 
 ## 踩过的坑
 
