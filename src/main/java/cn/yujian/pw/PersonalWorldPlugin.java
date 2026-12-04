@@ -84,6 +84,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private int spawnY = -60;
     private int spawnZ = 0;
     private boolean spawnAuto = false;
+    private final Map<String, String> worldSpawns = new HashMap<>();
 
     @Override
     public void onEnable() {
@@ -97,6 +98,11 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         dataFile = new File(getDataFolder(), "data.yml");
         data = YamlConfiguration.loadConfiguration(dataFile);
         publicWorlds.addAll(data.getStringList("public-worlds"));
+        if (data.isConfigurationSection("spawns")) {
+            for (String k : data.getConfigurationSection("spawns").getKeys(false)) {
+                worldSpawns.put(k.toLowerCase(Locale.ROOT), data.getString("spawns." + k));
+            }
+        }
 
         logTransfers = getConfig().getBoolean("log-transfers", true);
         transferFile = new File(getDataFolder(), "transfers.yml");
@@ -220,37 +226,38 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         if (dir == null || !dir.isDirectory()) return false;
         normalizeDirEntries(dir);
         long rootBytes = regionBytes(new File(dir, "region"));
-        if (rootBytes > 0) {
-            File src0 = findDataDir(dir, 0);
-            if (src0 != null && !src0.equals(dir)) fillAux(src0, dir);
-            touchReady(dir);
-            return true;
-        }
         File src = findDataDir(dir, 0);
-        if (src == null || src.equals(dir)) return false;
-        long srcBytes = regionBytes(new File(src, "region"));
-        if (srcBytes <= 0) return false;
-        String rel = dir.toPath().relativize(src.toPath()).toString();
-        getLogger().info("适配世界目录 " + dir.getName() + "：取数据源 " + rel
-                + "（" + (srcBytes / 1048576) + "MB）");
-        try {
-            for (String sub : new String[]{"region", "entities", "poi"}) {
-                File s = new File(src, sub);
-                if (s.isDirectory()) copyDir(s.toPath(), new File(dir, sub).toPath());
+        long srcBytes = src == null ? 0 : regionBytes(new File(src, "region"));
+
+        if (src != null && !src.equals(dir) && srcBytes > rootBytes) {
+            String rel = dir.toPath().relativize(src.toPath()).toString();
+            getLogger().info("适配世界目录 " + dir.getName() + "：取数据源 " + rel
+                    + "（" + (srcBytes / 1048576) + "MB，根目录仅 " + (rootBytes / 1048576) + "MB）");
+            try {
+                for (String sub : new String[]{"region", "entities", "poi"}) {
+                    File s = new File(src, sub);
+                    if (s.isDirectory()) copyDir(s.toPath(), new File(dir, sub).toPath());
+                }
+                File srcLevel = new File(src, "level.dat");
+                File rootLevel = new File(dir, "level.dat");
+                if (srcLevel.isFile() && (!rootLevel.isFile() || rootLevel.length() < 1024)) {
+                    Files.copy(srcLevel.toPath(), rootLevel.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+                Files.deleteIfExists(dir.toPath().resolve("data").resolve("paper").resolve("metadata.dat"));
+                touchReady(dir);
+                return true;
+            } catch (Exception ex) {
+                getLogger().severe("适配世界目录失败 " + dir.getName() + ": " + ex);
+                return false;
             }
-            File srcLevel = new File(src, "level.dat");
-            File rootLevel = new File(dir, "level.dat");
-            if (srcLevel.isFile() && (!rootLevel.isFile() || rootLevel.length() < 1024)) {
-                Files.copy(srcLevel.toPath(), rootLevel.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            }
-            Files.deleteIfExists(dir.toPath().resolve("data").resolve("paper").resolve("metadata.dat"));
+        }
+        if (rootBytes > 0) {
+            if (src != null && !src.equals(dir)) fillAux(src, dir);
             touchReady(dir);
             return true;
-        } catch (Exception ex) {
-            getLogger().severe("适配世界目录失败 " + dir.getName() + ": " + ex);
-            return false;
         }
+        return false;
     }
 
     /** region/entities/poi/data 被同名文件占位时先改名，否则 Paper 写区块会报 FileAlreadyExists */
@@ -290,7 +297,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             best = dir;
             bestBytes = here;
         }
-        if (depth >= 3) return best;
+        if (depth >= 5) return best;
         File[] subs = dir.listFiles(File::isDirectory);
         if (subs == null) return best;
         for (File s : subs) {
@@ -374,6 +381,14 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         } else {
             publicWorlds.remove(k);
         }
+        savePublicData();
+    }
+
+    private void saveWorldSpawn(String world, int x, int y, int z) {
+        String key = world.toLowerCase(Locale.ROOT);
+        String v = x + "," + y + "," + z;
+        worldSpawns.put(key, v);
+        data.set("spawns." + key, v);
         savePublicData();
     }
 
@@ -510,6 +525,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     }
                     Location loc = p.getLocation();
                     p.getWorld().setSpawnLocation(loc);
+                    saveWorldSpawn(my, loc.getBlockX(), loc.getBlockY(), loc.getBlockZ());
                     p.sendMessage(String.format("§a出生点已设为 §f%d %d %d", loc.getBlockX(), loc.getBlockY(), loc.getBlockZ()));
                 }
                 default -> p.sendMessage("§e输入 §f/pw §e查看全部用法");
@@ -526,6 +542,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 sender.sendMessage("§e/pwadmin list §7列出所有个人世界");
                 sender.sendMessage("§e/pwadmin unload <世界名> §7卸载省内存");
                 sender.sendMessage("§e/pwadmin border <边长|off> §7设置或关闭所有个人世界边界");
+                sender.sendMessage("§e/pwadmin setspawn <世界名> [x y z] §7给任意世界设出生点");
                 return true;
             }
             String sub = args[0].toLowerCase(Locale.ROOT);
@@ -548,6 +565,45 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     else sender.sendMessage("§c卸载失败: " + n);
                 }
                 case "list" -> listAllWorlds(sender);
+                case "setspawn" -> {
+                    if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin setspawn <世界名> [x y z]"); return true; }
+                    String wn = args[1].toLowerCase(Locale.ROOT);
+                    World tw = Bukkit.getWorld(wn);
+                    if (tw == null) {
+                        File td = dirByName(wn);
+                        if (td == null) { sender.sendMessage("§c没有这个世界: " + wn); return true; }
+                        prepareWorldDir(td);
+                        try {
+                            tw = new WorldCreator(wn).createWorld();
+                        } catch (Throwable t) {
+                            getLogger().severe("加载世界失败 " + wn + ": " + t);
+                        }
+                    }
+                    if (tw == null) { sender.sendMessage("§c世界加载失败: " + wn); return true; }
+                    int x;
+                    int y;
+                    int z;
+                    if (args.length >= 5) {
+                        try {
+                            x = Integer.parseInt(args[2]);
+                            y = Integer.parseInt(args[3]);
+                            z = Integer.parseInt(args[4]);
+                        } catch (NumberFormatException ex) {
+                            sender.sendMessage("§e坐标要整数: /pwadmin setspawn <世界名> <x> <y> <z>");
+                            return true;
+                        }
+                    } else if (sender instanceof Player ap && ap.getWorld().equals(tw)) {
+                        x = ap.getLocation().getBlockX();
+                        y = ap.getLocation().getBlockY();
+                        z = ap.getLocation().getBlockZ();
+                    } else {
+                        sender.sendMessage("§e不在这个世界里，请给坐标: /pwadmin setspawn <世界名> <x> <y> <z>");
+                        return true;
+                    }
+                    tw.setSpawnLocation(x, y, z);
+                    saveWorldSpawn(wn, x, y, z);
+                    sender.sendMessage("§a已把 " + wn + " 的出生点设为 " + x + " " + y + " " + z);
+                }
                 case "border" -> {
                     if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin border <边长|off>"); return true; }
                     String v = args[1].toLowerCase(Locale.ROOT);
@@ -769,10 +825,28 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         protectWorld(world, ownerOf(dir));
         applyBorder(world);
         try {
-            int y = spawnAuto ? world.getHighestBlockYAt(spawnX, spawnZ) + 1 : spawnY;
-            world.setSpawnLocation(spawnX, y, spawnZ);
-            getLogger().info("世界加载收尾完成 " + n + "，出生点 " + spawnX + " " + y + " " + spawnZ
-                    + (spawnAuto ? "（自动取地表）" : ""));
+            String custom = worldSpawns.get(n);
+            int sx = spawnX;
+            int sy = spawnY;
+            int sz = spawnZ;
+            boolean auto = spawnAuto;
+            if (custom != null) {
+                String[] a = custom.split(",");
+                if (a.length >= 3) {
+                    try {
+                        sx = Integer.parseInt(a[0].trim());
+                        sy = Integer.parseInt(a[1].trim());
+                        sz = Integer.parseInt(a[2].trim());
+                        auto = false;
+                    } catch (NumberFormatException ignored) {
+                        getLogger().warning("世界 " + n + " 存的出生点格式不对，用默认");
+                    }
+                }
+            }
+            int y = auto ? world.getHighestBlockYAt(sx, sz) + 1 : sy;
+            world.setSpawnLocation(sx, y, sz);
+            getLogger().info("世界加载收尾完成 " + n + "，出生点 " + sx + " " + y + " " + sz
+                    + (auto ? "（自动取地表）" : (custom != null ? "（世界自定义）" : "")));
         } catch (Throwable t) {
             getLogger().warning("设置出生点失败 " + n + ": " + t);
         }
