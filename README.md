@@ -67,6 +67,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | `/pwadmin protect <世界名> <主人>` | 补保护 |
 | `/pwadmin list` | 所有个人世界总览，带大小和在线人数 |
 | `/pwadmin unload <世界名>` | 手动卸载省内存 |
+| `/pwadmin border <边长|off>` | 给所有个人世界开/关建造边界，立即生效并写回配置 |
 
 ## 权限
 
@@ -87,20 +88,31 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 template: muban           # 模板世界，必须常驻加载
 prefix: ""                # 世界目录名前缀，留空就用玩家名
 idle-unload-minutes: 5    # 没人多久后卸载，0 关掉
-border-size: 1024         # 建造边界边长，0 不设
+border-size: 0            # 建造边界边长，默认 0 不设；管理员用 /pwadmin border 开
 log-transfers: true       # 记录进出个人世界的传送
-spawn: "0,-60,0"          # 世界加载后的出生点
+spawn: "auto"             # 世界加载后的出生点；auto 取地表，也可写 x,y,z
 ```
 
 ## 导入现成世界
 
-单机存档直接复制成 `world/dimensions/minecraft/<玩家名>`，然后 `/mw load <名字>`，或者让玩家 `/pw home` 拉起来。世界一加载，插件会自动做三件事：
+把存档整个目录丢到 `world/dimensions/minecraft/<玩家名>`，然后让玩家 `/pw home`，或者管理员 `/pwadmin create <玩家>` 触发加载。
+
+目录结构不用整理。插件在加载前会自己找数据：从世界根目录开始，往下最多三层，挑 region 文件（`.mca`）总体积最大的那个目录当真实数据源，把它下面的 `region`、`entities`、`poi` 和 `level.dat` 复制回世界根目录。所以下面这些形态都能直接吃：
+
+- 完整服务端 world 包，地形在 `dimensions/minecraft/overworld/region`
+- 单人存档带一层 `world` 子目录
+- 直接把 region 摊在根目录的
+- 套了两三层目录的压缩包解压产物
+
+整理过的世界会在根目录留一个 `.pw-ready` 标记，下次加载直接跳过复制。整理在异步线程跑，几百 MB 也不会卡主线程。
+
+整理完交给 Paper 加载，然后插件自动做三件事：
 
 1. 删掉 `data/paper/metadata.dat`，免得世界 UUID 和别处重复
 2. 补 WorldGuard 全图保护，给主人设好 `pw.visit` 和 `region.bypass`
-3. 把出生点设成 `spawn` 配置的值，默认 `0,-60,0`
+3. 按 `spawn` 设出生点，`auto` 就取该坐标的地表再加一格
 
-所以导入之后不用再手动 `/pwadmin protect` 和 `/pw setspawn`。
+所以导入之后不用再手动 `/pwadmin protect` 和 `/pw setspawn`。**别用 `/mw load` 拉导入的世界**，MyWorlds 不认这套目录结构，会直接按服务器默认生成器重建一个空世界盖上去，这就是之前 Caper 进去只有虚空的原因。
 
 ## 传送记录
 

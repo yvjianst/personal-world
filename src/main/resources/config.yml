@@ -10,11 +10,11 @@ prefix: ""
 idle-unload-minutes: 5
 
 # 个人世界建造边界边长（方块数，以 0,0 为中心），0 = 不设边界
-# 1024 表示覆盖 -512 ~ +512，足够建大型建筑，也能控制地图文件膨胀
-border-size: 1024
+# 默认关闭，避免导入的存档被原有边界裁掉；需要时管理员用 /pwadmin border <边长> 开启
+border-size: 0
 
 # 记录玩家进出个人世界的传送，写进 transfers.yml，true/false
 log-transfers: true
 
-# 个人世界加载后的出生点，格式 x,y,z
-spawn: "0,-60,0"
+# 个人世界加载后的出生点，格式 x,y,z；写 auto 就取该坐标的地表
+spawn: "auto"

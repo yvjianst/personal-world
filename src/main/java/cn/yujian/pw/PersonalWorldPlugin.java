@@ -67,11 +67,12 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             "schem", "schematic", "up", "cyl", "hcyl", "sphere", "hsphere", "pyramid",
             "walls", "faces", "move", "stack", "regen", "naturalize", "overlay", "flora");
     private static final String MENU_TITLE = "§6公开的个人世界";
+    private static final String READY_MARK = ".pw-ready";
 
     private String template = "muban";
     private String prefix = "";
     private int idleMinutes = 5;
-    private int borderSize = 1024;
+    private int borderSize = 0;
     private final Map<String, Long> emptySince = new HashMap<>();
     private final Set<String> publicWorlds = new HashSet<>();
     private File dataFile;
@@ -82,6 +83,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private int spawnX = 0;
     private int spawnY = -60;
     private int spawnZ = 0;
+    private boolean spawnAuto = false;
 
     @Override
     public void onEnable() {
@@ -89,7 +91,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         template = getConfig().getString("template", "muban");
         prefix = getConfig().getString("prefix", "");
         idleMinutes = getConfig().getInt("idle-unload-minutes", 5);
-        borderSize = getConfig().getInt("border-size", 1024);
+        borderSize = getConfig().getInt("border-size", 0);
 
         if (!getDataFolder().exists()) getDataFolder().mkdirs();
         dataFile = new File(getDataFolder(), "data.yml");
@@ -100,15 +102,22 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         transferFile = new File(getDataFolder(), "transfers.yml");
         transferData = YamlConfiguration.loadConfiguration(transferFile);
 
-        String sp = getConfig().getString("spawn", "0,-60,0");
-        String[] sps = sp == null ? new String[0] : sp.split(",");
-        if (sps.length >= 3) {
-            try {
-                spawnX = Integer.parseInt(sps[0].trim());
-                spawnY = Integer.parseInt(sps[1].trim());
-                spawnZ = Integer.parseInt(sps[2].trim());
-            } catch (NumberFormatException ex) {
-                getLogger().warning("spawn 配置格式不对，用默认 0,-60,0");
+        String sp = getConfig().getString("spawn", "auto");
+        if (sp != null && sp.trim().equalsIgnoreCase("auto")) {
+            spawnAuto = true;
+        } else {
+            String[] sps = sp == null ? new String[0] : sp.split(",");
+            if (sps.length >= 3) {
+                try {
+                    spawnX = Integer.parseInt(sps[0].trim());
+                    spawnY = Integer.parseInt(sps[1].trim());
+                    spawnZ = Integer.parseInt(sps[2].trim());
+                } catch (NumberFormatException ex) {
+                    getLogger().warning("spawn 配置格式不对，改成自动取地表");
+                    spawnAuto = true;
+                }
+            } else {
+                spawnAuto = true;
             }
         }
 
@@ -160,9 +169,12 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     }
 
     private void applyBorder(World w) {
-        if (borderSize <= 0) return;
         try {
             WorldBorder b = w.getWorldBorder();
+            if (borderSize <= 0) {
+                b.reset();
+                return;
+            }
             b.setCenter(0, 0);
             b.setSize(borderSize);
             b.setWarningDistance(0);
@@ -200,6 +212,106 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
 
     private File worldDirOf(String playerName) {
         return new File(worldsDir(), prefix + playerName);
+    }
+
+    // ===== 万用加载器：把各种结构的存档整理成 Paper 能直接读的根目录 =====
+
+    private boolean prepareWorldDir(File dir) {
+        if (dir == null || !dir.isDirectory()) return false;
+        long rootBytes = regionBytes(new File(dir, "region"));
+        if (rootBytes > 0) {
+            touchReady(dir);
+            return true;
+        }
+        File src = findDataDir(dir, 0);
+        if (src == null || src.equals(dir)) return false;
+        long srcBytes = regionBytes(new File(src, "region"));
+        if (srcBytes <= 0) return false;
+        String rel = dir.toPath().relativize(src.toPath()).toString();
+        getLogger().info("适配世界目录 " + dir.getName() + "：取数据源 " + rel
+                + "（" + (srcBytes / 1048576) + "MB）");
+        try {
+            for (String sub : new String[]{"region", "entities", "poi"}) {
+                File s = new File(src, sub);
+                if (s.isDirectory()) copyDir(s.toPath(), new File(dir, sub).toPath());
+            }
+            File srcLevel = new File(src, "level.dat");
+            File rootLevel = new File(dir, "level.dat");
+            if (srcLevel.isFile() && (!rootLevel.isFile() || rootLevel.length() < 1024)) {
+                Files.copy(srcLevel.toPath(), rootLevel.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+            Files.deleteIfExists(dir.toPath().resolve("data").resolve("paper").resolve("metadata.dat"));
+            touchReady(dir);
+            return true;
+        } catch (Exception ex) {
+            getLogger().severe("适配世界目录失败 " + dir.getName() + ": " + ex);
+            return false;
+        }
+    }
+
+    private File findDataDir(File dir, int depth) {
+        File best = null;
+        long bestBytes = 0;
+        long here = regionBytes(new File(dir, "region"));
+        if (here > 0) {
+            best = dir;
+            bestBytes = here;
+        }
+        if (depth >= 3) return best;
+        File[] subs = dir.listFiles(File::isDirectory);
+        if (subs == null) return best;
+        for (File s : subs) {
+            String sn = s.getName();
+            if (sn.equals("region") || sn.equals("entities") || sn.equals("poi")
+                    || sn.equals("data") || sn.equals("playerdata") || sn.equals("datapacks")) continue;
+            File r = findDataDir(s, depth + 1);
+            if (r == null) continue;
+            long rb = regionBytes(new File(r, "region"));
+            if (rb > bestBytes) {
+                bestBytes = rb;
+                best = r;
+            }
+        }
+        return best;
+    }
+
+    private long regionBytes(File regionDir) {
+        if (regionDir == null || !regionDir.isDirectory()) return 0;
+        File[] files = regionDir.listFiles((d, n) -> n.endsWith(".mca"));
+        if (files == null) return 0;
+        long total = 0;
+        for (File f : files) total += f.length();
+        return total;
+    }
+
+    private void touchReady(File dir) {
+        try {
+            Files.write(dir.toPath().resolve(READY_MARK),
+                    java.util.Collections.singletonList("prepared"));
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void loadAndRun(File dir, String worldName, Runnable after) {
+        if (!dir.isDirectory()) {
+            after.run();
+            return;
+        }
+        Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
+            prepareWorldDir(dir);
+            Bukkit.getScheduler().runTask(this, () -> {
+                if (Bukkit.getWorld(worldName) == null) {
+                    try {
+                        new WorldCreator(worldName).createWorld();
+                        getLogger().info("已加载世界 " + worldName);
+                    } catch (Throwable t) {
+                        getLogger().severe("加载世界失败 " + worldName + ": " + t);
+                    }
+                }
+                after.run();
+            });
+        });
     }
 
     private String ownerOf(File dir) {
@@ -381,6 +493,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 sender.sendMessage("§e/pwadmin protect <世界名> <主人> §7补保护");
                 sender.sendMessage("§e/pwadmin list §7列出所有个人世界");
                 sender.sendMessage("§e/pwadmin unload <世界名> §7卸载省内存");
+                sender.sendMessage("§e/pwadmin border <边长|off> §7设置或关闭所有个人世界边界");
                 return true;
             }
             String sub = args[0].toLowerCase(Locale.ROOT);
@@ -403,6 +516,32 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     else sender.sendMessage("§c卸载失败: " + n);
                 }
                 case "list" -> listAllWorlds(sender);
+                case "border" -> {
+                    if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin border <边长|off>"); return true; }
+                    String v = args[1].toLowerCase(Locale.ROOT);
+                    int size = 0;
+                    if (!v.equals("off") && !v.equals("关") && !v.equals("关闭")) {
+                        try {
+                            size = Integer.parseInt(v);
+                        } catch (NumberFormatException ex) {
+                            sender.sendMessage("§e用法: /pwadmin border <边长|off>");
+                            return true;
+                        }
+                        if (size < 0) size = 0;
+                    }
+                    borderSize = size;
+                    getConfig().set("border-size", size);
+                    saveConfig();
+                    int count = 0;
+                    for (World w : Bukkit.getWorlds()) {
+                        if (isSystemWorld(w.getName().toLowerCase(Locale.ROOT))) continue;
+                        applyBorder(w);
+                        count++;
+                    }
+                    sender.sendMessage(size > 0
+                            ? "§a已开启个人世界边界 " + size + " 格，应用到 " + count + " 个已加载世界"
+                            : "§a已关闭个人世界边界，应用到 " + count + " 个已加载世界");
+                }
                 case "protect" -> {
                     if (args.length < 3) { sender.sendMessage("§e用法: /pwadmin protect <世界名> <主人>"); return true; }
                     World w = Bukkit.getWorld(args[1].toLowerCase(Locale.ROOT));
@@ -421,21 +560,28 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private void teleportHome(Player p) {
         String name = worldNameOf(p.getName());
         World w = Bukkit.getWorld(name);
-        if (w == null && worldDirOf(p.getName()).exists()) {
-            try {
-                w = new WorldCreator(name).createWorld();
-                getLogger().info("按需加载自己的世界 " + name);
-            } catch (Throwable t) {
-                getLogger().severe("加载世界失败 " + name + ": " + t);
-            }
+        if (w != null) {
+            applyBorder(w);
+            p.teleport(w.getSpawnLocation());
+            p.sendMessage("§a已回到个人世界");
+            return;
         }
-        if (w == null) {
+        File dir = worldDirOf(p.getName());
+        if (!dir.isDirectory()) {
             p.sendMessage("§c你还没有个人世界，使用 /pw create 创建");
             return;
         }
-        applyBorder(w);
-        p.teleport(w.getSpawnLocation());
-        p.sendMessage("§a已回到个人世界");
+        p.sendMessage("§7正在加载你的世界...");
+        loadAndRun(dir, name, () -> {
+            World lw = Bukkit.getWorld(name);
+            if (lw == null) {
+                p.sendMessage("§c世界加载失败，请找管理员看控制台");
+                return;
+            }
+            applyBorder(lw);
+            p.teleport(lw.getSpawnLocation());
+            p.sendMessage("§a已回到个人世界");
+        });
     }
 
     private File findWorldDir(String name) {
@@ -468,21 +614,23 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             return;
         }
         World w = Bukkit.getWorld(wname);
-        if (w == null) {
-            getLogger().info("按需加载世界 " + wname + "（" + p.getName() + " 访问）");
-            try {
-                w = new WorldCreator(wname).createWorld();
-            } catch (Throwable t) {
-                getLogger().severe("加载世界失败 " + wname + ": " + t);
-            }
-        }
-        if (w == null) {
-            p.sendMessage("§c世界加载失败，请联系管理员");
+        if (w != null) {
+            applyBorder(w);
+            p.teleport(w.getSpawnLocation());
+            p.sendMessage("§a已进入 §f" + ownerName + " §a的个人世界" + (isPublic(wname) ? " §7(公开)" : ""));
             return;
         }
-        applyBorder(w);
-        p.teleport(w.getSpawnLocation());
-        p.sendMessage("§a已进入 §f" + ownerName + " §a的个人世界" + (isPublic(wname) ? " §7(公开)" : ""));
+        p.sendMessage("§7正在加载 " + ownerName + " 的世界...");
+        loadAndRun(dir, wname, () -> {
+            World lw = Bukkit.getWorld(wname);
+            if (lw == null) {
+                p.sendMessage("§c世界加载失败，请联系管理员");
+                return;
+            }
+            applyBorder(lw);
+            p.teleport(lw.getSpawnLocation());
+            p.sendMessage("§a已进入 §f" + ownerName + " §a的个人世界" + (isPublic(wname) ? " §7(公开)" : ""));
+        });
     }
 
     private void openPublicMenu(Player p) {
@@ -589,8 +737,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         protectWorld(world, ownerOf(dir));
         applyBorder(world);
         try {
-            world.setSpawnLocation(spawnX, spawnY, spawnZ);
-            getLogger().info("世界加载收尾完成 " + n + "，出生点 " + spawnX + " " + spawnY + " " + spawnZ);
+            int y = spawnAuto ? world.getHighestBlockYAt(spawnX, spawnZ) + 1 : spawnY;
+            world.setSpawnLocation(spawnX, y, spawnZ);
+            getLogger().info("世界加载收尾完成 " + n + "，出生点 " + spawnX + " " + y + " " + spawnZ
+                    + (spawnAuto ? "（自动取地表）" : ""));
         } catch (Throwable t) {
             getLogger().warning("设置出生点失败 " + n + ": " + t);
         }
