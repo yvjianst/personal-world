@@ -191,6 +191,48 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 spawnAuto = true;
             }
         }
+
+        if (getConfig().getBoolean("world-rules.enabled", true)) {
+            for (World w : Bukkit.getWorlds()) applyWorldRules(w);
+        }
+    }
+
+    /**
+     * 给世界套统一的运行规则。难度、PVP、刷怪、幻翼、巡逻队、流浪商人、火蔓延都在这里，
+     * 每次世界加载都会重新套一遍，导入的存档原本是普通难度也压成配置里的值。
+     */
+    private void applyWorldRules(World w) {
+        if (w == null) return;
+        if (!getConfig().getBoolean("world-rules.enabled", true)) return;
+        Difficulty diff = Difficulty.PEACEFUL;
+        String ds = getConfig().getString("world-rules.difficulty", "PEACEFUL");
+        try {
+            if (ds != null) diff = Difficulty.valueOf(ds.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            getLogger().warning("world-rules.difficulty 填的不是 PEACEFUL/EASY/NORMAL/HARD，按 PEACEFUL 处理");
+        }
+        try {
+            w.setDifficulty(diff);
+            w.setPVP(getConfig().getBoolean("world-rules.pvp", false));
+            setBoolRule(w, GameRule.DO_MOB_SPAWNING, getConfig().getBoolean("world-rules.mob-spawning", false));
+            setBoolRule(w, GameRule.DO_MOB_LOOT, getConfig().getBoolean("world-rules.mob-loot", false));
+            setBoolRule(w, GameRule.DO_FIRE_TICK, getConfig().getBoolean("world-rules.fire-tick", false));
+            setBoolRule(w, GameRule.DO_INSOMNIA, getConfig().getBoolean("world-rules.phantom", false));
+            setBoolRule(w, GameRule.DO_PATROL_SPAWNING, getConfig().getBoolean("world-rules.patrol", false));
+            setBoolRule(w, GameRule.DO_TRADER_SPAWNING, getConfig().getBoolean("world-rules.trader", false));
+            setBoolRule(w, GameRule.DISABLE_RAIDS, true);
+            getLogger().info("已套用世界规则 " + w.getName() + "：难度 " + w.getDifficulty()
+                    + "，刷怪 " + w.getGameRuleValue(GameRule.DO_MOB_SPAWNING));
+        } catch (Throwable t) {
+            getLogger().warning("套用世界规则失败 " + w.getName() + ": " + t);
+        }
+    }
+
+    private void setBoolRule(World w, GameRule<Boolean> rule, boolean v) {
+        try {
+            w.setGameRule(rule, v);
+        } catch (Throwable ignored) {
+        }
     }
 
     /** 按当前配置起后台任务，reload 时先把旧的停掉再起 */
@@ -1266,7 +1308,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     public void onWorldLoad(WorldLoadEvent e) {
         World w = e.getWorld();
         String n = w.getName().toLowerCase(Locale.ROOT);
-        if (isSystemWorld(n)) return;
+        if (isSystemWorld(n)) {
+            Bukkit.getScheduler().runTask(this, () -> applyWorldRules(w));
+            return;
+        }
         File dir = dirByName(n);
         if (dir == null) return;
         Bukkit.getScheduler().runTask(this, () -> {
@@ -1287,6 +1332,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         } catch (IOException ex) {
             getLogger().warning("清理元数据失败 " + n + ": " + ex.getMessage());
         }
+        applyWorldRules(world);
         protectWorld(world, worldOwners.getOrDefault(n, ownerOf(dir)));
         applyBorder(world);
         try {
@@ -1619,10 +1665,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         }
 
         try {
-            world.setDifficulty(Difficulty.PEACEFUL);
-            world.setPVP(false);
-            world.setGameRule(GameRule.DO_MOB_SPAWNING, false);
-            world.setGameRule(GameRule.DO_MOB_LOOT, false);
+            applyWorldRules(world);
             int y = world.getHighestBlockYAt(0, 0) + 1;
             world.setSpawnLocation(0, y, 0);
             getLogger().info("[3/3] 世界参数已设置，出生点 0 " + y + " 0");

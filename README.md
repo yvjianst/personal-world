@@ -99,7 +99,19 @@ idle-unload-minutes: 5    # 没人多久后卸载，0 关掉
 border-size: 0            # 建造边界边长，默认 0 不设；管理员用 /pwadmin border 开
 log-transfers: true       # 记录进出个人世界的传送
 spawn: "auto"             # 世界加载后的出生点；auto 取地表，也可写 x,y,z
+world-rules:              # 所有世界统一的运行规则，加载时自动套用
+  enabled: true
+  difficulty: PEACEFUL    # PEACEFUL / EASY / NORMAL / HARD
+  pvp: false
+  mob-spawning: false     # 不自然生成生物，怪物和动物都算
+  mob-loot: false
+  fire-tick: false        # 火不蔓延、不烧方块
+  phantom: false          # 幻翼
+  patrol: false           # 灾厄巡逻队
+  trader: false           # 流浪商人
 ```
+
+这套规则不是只管新世界。世界每次加载都会重新套一遍，导入的存档原本是普通难度、开着刷怪，加载后也会被压成这里写的值。改完 `/pwadmin reload` 立刻对已经加载的世界生效。
 
 `plugins/PersonalWorld/data.yml` 存每个世界的档案，跟世界目录自动对齐：
 

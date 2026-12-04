@@ -24,3 +24,25 @@ imports:
   enabled: true
   preserve-height: true
   preserve-spawn: true
+
+# 所有世界统一的运行规则。世界每次加载都会重新套一遍，新建的、导入的都一样，
+# 不会因为存档里原本是普通难度、开着刷怪就漏掉。
+# 改完执行 /pwadmin reload 会立刻对已经加载的世界生效。
+world-rules:
+  enabled: true
+  # 难度：PEACEFUL / EASY / NORMAL / HARD
+  difficulty: PEACEFUL
+  # 玩家之间能不能互相攻击
+  pvp: false
+  # 自然生成生物，怪物和动物都算
+  mob-spawning: false
+  # 生物死亡是否掉经验
+  mob-loot: false
+  # 火焰蔓延、烧毁方块
+  fire-tick: false
+  # 幻翼，长时间不睡觉刷出来的那种
+  phantom: false
+  # 灾厄巡逻队
+  patrol: false
+  # 流浪商人
+  trader: false
