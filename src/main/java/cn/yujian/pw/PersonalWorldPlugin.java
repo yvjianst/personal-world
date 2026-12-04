@@ -437,6 +437,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     }
 
     private void openPublicMenu(Player p) {
+        openPublicMenu(p, 0);
+    }
+
+    private void openPublicMenu(Player p, int page) {
         List<File> list = new ArrayList<>();
         File[] dirs = worldsDir().listFiles(File::isDirectory);
         if (dirs != null) {
@@ -448,8 +452,12 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         }
         list.sort(Comparator.comparing((File d) -> d.getName().toLowerCase(Locale.ROOT)));
 
-        int rows = Math.max(1, Math.min(6, (list.size() + 8) / 9));
-        Inventory inv = Bukkit.createInventory(null, rows * 9, MENU_TITLE);
+        final int perPage = 45;
+        int pages = Math.max(1, (list.size() + perPage - 1) / perPage);
+        int cur = Math.max(0, Math.min(page, pages - 1));
+
+        String title = MENU_TITLE + (pages > 1 ? " §7(" + (cur + 1) + "/" + pages + ")" : "");
+        Inventory inv = Bukkit.createInventory(null, 54, title);
 
         if (list.isEmpty()) {
             ItemStack info = new ItemStack(Material.BOOK);
@@ -459,11 +467,13 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 m.setLore(List.of("§8在自己世界里输入 /pw public on", "§8世界就会出现在这里"));
                 info.setItemMeta(m);
             }
-            inv.setItem(4, info);
+            inv.setItem(22, info);
         } else {
+            int start = cur * perPage;
+            int end = Math.min(start + perPage, list.size());
             int slot = 0;
-            for (File d : list) {
-                if (slot >= rows * 9) break;
+            for (int i = start; i < end; i++) {
+                File d = list.get(i);
                 String wname = d.getName().toLowerCase(Locale.ROOT);
                 String owner = ownerOf(d);
                 ItemStack head = new ItemStack(Material.PLAYER_HEAD);
@@ -475,26 +485,63 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     } catch (Throwable ignored) {
                     }
                     sm.setDisplayName("§f" + owner + " §7的个人世界");
-                    sm.setLore(List.of(
-                            "§7状态: §a公开",
-                            "§7点击传送到这里",
-                            wname
-                    ));
+                    sm.setLore(List.of("§7状态: §a公开", "§7点击传送到这里", wname));
                     head.setItemMeta(sm);
                 }
                 inv.setItem(slot++, head);
+            }
+            if (cur > 0) {
+                inv.setItem(45, navItem(Material.ARROW, "§e上一页", "第 " + cur + " / " + pages + " 页"));
+            }
+            if (end < list.size()) {
+                inv.setItem(53, navItem(Material.ARROW, "§e下一页", "第 " + (cur + 2) + " / " + pages + " 页"));
+            }
+            if (pages > 1) {
+                inv.setItem(49, navItem(Material.PAPER, "§7第 §f" + (cur + 1) + " §7/ §f" + pages + " §7页", null));
             }
         }
         p.openInventory(inv);
     }
 
+    private ItemStack navItem(Material mat, String name, String sub) {
+        ItemStack it = new ItemStack(mat);
+        ItemMeta m = it.getItemMeta();
+        if (m != null) {
+            m.setDisplayName(name);
+            if (sub != null) m.setLore(List.of("§7" + sub, "§7点击翻页"));
+            it.setItemMeta(m);
+        }
+        return it;
+    }
+
     @EventHandler
     public void onMenuClick(InventoryClickEvent e) {
         if (!(e.getWhoClicked() instanceof Player p)) return;
-        if (!MENU_TITLE.equals(e.getView().getTitle())) return;
+        String title = e.getView().getTitle();
+        if (!title.startsWith(MENU_TITLE)) return;
         e.setCancelled(true);
         ItemStack item = e.getCurrentItem();
-        if (item == null || item.getType() != Material.PLAYER_HEAD) return;
+        if (item == null) return;
+
+        if (item.getType() == Material.ARROW) {
+            int cur = 0;
+            int a = title.indexOf('(');
+            int b = title.indexOf('/');
+            if (a >= 0 && b > a) {
+                try {
+                    cur = Integer.parseInt(title.substring(a + 1, b).trim()) - 1;
+                } catch (Exception ignored) {
+                }
+            }
+            if (e.getRawSlot() == 45) {
+                openPublicMenu(p, cur - 1);
+            } else if (e.getRawSlot() == 53) {
+                openPublicMenu(p, cur + 1);
+            }
+            return;
+        }
+
+        if (item.getType() != Material.PLAYER_HEAD) return;
         ItemMeta meta = item.getItemMeta();
         if (meta == null || meta.getLore() == null || meta.getLore().isEmpty()) return;
         List<String> lore = meta.getLore();

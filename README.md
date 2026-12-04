@@ -56,7 +56,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 - 关掉公开立刻从菜单消失；已经在里面的人不会被踢，要清场用 `/pw kick` 或 `/pw untrust`
 - 公开只放行"进去"，建造权还在 WorldGuard 手里，没被 trust 的人照样是 deny
 
-菜单一页最多 54 个世界，多出来的先不显示，用 `/pw visit` 找。
+菜单一页 45 个世界，超过就自动多一页，底行出现箭头翻页；第一页没有"上一页"，最后一页没有"下一页"。也可以直接用 `/pw visit` 找人。
 
 管理：
 
