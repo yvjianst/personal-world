@@ -90,7 +90,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             "arceon.basic", "arceon.intermediate", "arceon.advanced",
             "ezedits.permpack.basic", "ezedits.permpack.intermediate", "ezedits.permpack.advanced",
             "CurveBuilding.bc", "CurveBuilding.pos",
-            "bettergopaint.use", "headdb.basic", "debugstickpro.basic");
+            "bettergopaint.use", "headdb.basic", "debugstickpro.basic", "gobrush.use");
     private static final String READY_MARK = ".pw-ready";
     private static final String IMPORT_MARK = ".pw-imported";
 

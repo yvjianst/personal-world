@@ -101,7 +101,7 @@ axiom.capability.*  axiom.chunk.*  axiom.player.*  axiom.entity.*
 arceon.basic  arceon.intermediate  arceon.advanced
 ezedits.permpack.basic  ezedits.permpack.intermediate  ezedits.permpack.advanced
 CurveBuilding.bc  CurveBuilding.pos  bettergopaint.use
-headdb.basic  debugstickpro.basic
+headdb.basic  debugstickpro.basic  gobrush.use
 ```
 
 三个地方会触发判定：换世界（5 tick 后）、进服（40 tick 后，等世界就绪）、下线（直接收）。插件关闭时统一清一遍。
