@@ -53,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 
 - 公开后任何人 `/pw visit 你` 都能进，不用你在场
 - `/pw menu` 里会给你的世界放一个玩家头颅，点一下就传送
-- 关掉公开立刻从菜单消失；已经在里面的人不会被踢，要清场用 `/pw kick` 或 `/pw untrust`
+- 关掉公开会从菜单消失，同时把里面没被 trust 的人送回主世界出生点；被 trust 的照常留着
 - 公开只放行"进去"，建造权还在 WorldGuard 手里，没被 trust 的人照样是 deny
 
 菜单一页 45 个世界，超过就自动多一页，底行出现箭头翻页；第一页没有"上一页"，最后一页没有"下一页"。也可以直接用 `/pw visit` 找人。

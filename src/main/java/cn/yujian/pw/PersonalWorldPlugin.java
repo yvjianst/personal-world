@@ -261,7 +261,18 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     if (target) {
                         p.sendMessage("§a你的个人世界已公开，所有人可用 §f/pw visit " + p.getName() + " §a或从 §f/pw menu §a进入");
                     } else {
-                        p.sendMessage("§7你的个人世界已取消公开，只有被你授权的人能进入");
+                        int kicked = 0;
+                        for (Player pl : new ArrayList<>(Bukkit.getOnlinePlayers())) {
+                            if (!pl.getWorld().getName().equalsIgnoreCase(my)) continue;
+                            if (pl.getName().equalsIgnoreCase(p.getName())) continue;
+                            if (pl.hasPermission("pw.admin")) continue;
+                            if (pl.hasPermission("pw.visit." + my) || pl.hasPermission("worldguard.region.bypass." + my)) continue;
+                            pl.teleport(mainSpawn());
+                            pl.sendMessage("§e" + p.getName() + " 关闭了个人世界公开，已送你回主世界");
+                            kicked++;
+                        }
+                        p.sendMessage("§7你的个人世界已取消公开，只有被你授权的人能进入"
+                                + (kicked > 0 ? "§7，已送出 §f" + kicked + " §7人" : ""));
                     }
                 }
                 case "delete" -> deleteSelf(p);

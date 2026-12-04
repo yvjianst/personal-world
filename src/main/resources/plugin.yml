@@ -1,5 +1,5 @@
 name: PersonalWorld
-version: '1.9'
+version: '1.10'
 main: cn.yujian.pw.PersonalWorldPlugin
 api-version: '1.21'
 depend: [My_Worlds]
