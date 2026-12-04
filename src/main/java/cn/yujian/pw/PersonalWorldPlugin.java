@@ -218,8 +218,11 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
 
     private boolean prepareWorldDir(File dir) {
         if (dir == null || !dir.isDirectory()) return false;
+        normalizeDirEntries(dir);
         long rootBytes = regionBytes(new File(dir, "region"));
         if (rootBytes > 0) {
+            File src0 = findDataDir(dir, 0);
+            if (src0 != null && !src0.equals(dir)) fillAux(src0, dir);
             touchReady(dir);
             return true;
         }
@@ -247,6 +250,35 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         } catch (Exception ex) {
             getLogger().severe("适配世界目录失败 " + dir.getName() + ": " + ex);
             return false;
+        }
+    }
+
+    /** region/entities/poi/data 被同名文件占位时先改名，否则 Paper 写区块会报 FileAlreadyExists */
+    private void normalizeDirEntries(File dir) {
+        for (String sub : new String[]{"region", "entities", "poi", "data"}) {
+            File t = new File(dir, sub);
+            if (!t.exists() || t.isDirectory()) continue;
+            File junk = new File(dir, sub + ".bak");
+            if (junk.exists()) junk = new File(dir, sub + ".bak" + System.currentTimeMillis());
+            if (t.renameTo(junk)) {
+                getLogger().warning("世界 " + dir.getName() + " 里的 " + sub + " 是文件，已改名为 " + junk.getName());
+            }
+        }
+    }
+
+    /** region 已经就位时，只补缺失的 entities/poi */
+    private void fillAux(File src, File dst) {
+        for (String sub : new String[]{"entities", "poi"}) {
+            File s = new File(src, sub);
+            if (!s.isDirectory()) continue;
+            File d = new File(dst, sub);
+            if (regionBytes(d) > 0) continue;
+            try {
+                copyDir(s.toPath(), d.toPath());
+                getLogger().info("补齐世界 " + dst.getName() + " 的 " + sub + " 数据");
+            } catch (Exception ex) {
+                getLogger().warning("补齐 " + sub + " 失败 " + dst.getName() + ": " + ex);
+            }
         }
     }
 
