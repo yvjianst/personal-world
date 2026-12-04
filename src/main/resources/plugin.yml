@@ -1,9 +1,9 @@
 name: PersonalWorld
-version: '1.21'
+version: '1.23'
 main: cn.yujian.pw.PersonalWorldPlugin
 api-version: '1.21'
 depend: [My_Worlds]
-softdepend: [WorldGuard, FastAsyncWorldEdit, LuckPerms]
+softdepend: [WorldGuard, FastAsyncWorldEdit, LuckPerms, CustomWorldHeight]
 author: 羽间筑趣
 description: 玩家自助创建个人超平坦世界，世界由 MyWorlds 托管，WorldGuard 提供区域保护 + 建筑工具按世界限制
 commands:

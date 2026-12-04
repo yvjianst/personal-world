@@ -6,25 +6,16 @@ $ErrorActionPreference = "Stop"
 # 改这三行就能换环境
 $ServerDir = "G:\mc\jianzhu"
 $JdkDir    = "G:\tools\jdk25"
-$MwJarName = "MyWorlds-2.0.2[个人世界].jar"
+$MwJarName = (Get-ChildItem -LiteralPath (Join-Path $ServerDir "plugins") -Filter "MyWorlds-*.jar" | Select-Object -First 1).Name
 
 $Root  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Out   = Join-Path $Root "build\out"
-$MwApi = Join-Path $Root "build\mwapi"
 $SrcFile = Join-Path $Root "src\main\java\cn\yujian\pw\PersonalWorldPlugin.java"
 
 if (-not (Test-Path -LiteralPath $SrcFile)) { throw "找不到源码: $SrcFile" }
 if (-not (Test-Path -LiteralPath "$JdkDir\bin\javac.exe")) { throw "找不到 javac: $JdkDir" }
 
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
-
-# MyWorlds 的 jar 直接挂 classpath 会缺内部类，先解出来当 API 目录用
-if (-not (Test-Path -LiteralPath (Join-Path $MwApi "com"))) {
-    New-Item -ItemType Directory -Force -Path $MwApi | Out-Null
-    Push-Location -LiteralPath $MwApi
-    & "$JdkDir\bin\jar.exe" xf (Join-Path $ServerDir "plugins\$MwJarName")
-    Pop-Location
-}
 
 $cp = @()
 $cp += (Get-ChildItem -LiteralPath (Join-Path $ServerDir "libraries") -Recurse -Filter *.jar | ForEach-Object { $_.FullName })
@@ -36,7 +27,8 @@ foreach ($p in @(
     $full = Join-Path $ServerDir $p
     if (Test-Path -LiteralPath $full) { $cp += $full }
 }
-$cp += $MwApi
+$cp += (Join-Path $ServerDir "plugins\$MwJarName")
+$cp += (Get-ChildItem -LiteralPath (Join-Path $ServerDir "plugins") -Filter "CustomWorldHeight-*.jar" | ForEach-Object { $_.FullName })
 
 $cpString = $cp -join ";"
 

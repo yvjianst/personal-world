@@ -35,6 +35,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | 命令 | 干什么 |
 |---|---|
 | `/pw create` | 建世界，建完直接传送进去 |
+| `/pw enter` | 一键入口，给菜单按钮用：没世界就建，有世界直接进，没权限只提示 |
 | `/pw home` | 回自己世界，没加载会自己拉起来 |
 | `/pw menu` | 打开公开世界菜单，点头颅直接进去 |
 | `/pw visit <玩家>` | 进别人的世界，公开的直接进，没公开的要授权 |

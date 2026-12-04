@@ -18,3 +18,9 @@ log-transfers: true
 
 # 个人世界加载后的出生点，格式 x,y,z；写 auto 就取该坐标的地表
 spawn: "auto"
+
+# 停服后把 Java 存档复制到 plugins/PersonalWorld/imports/<玩家名>，开服自动导入。
+imports:
+  enabled: true
+  preserve-height: true
+  preserve-spawn: true

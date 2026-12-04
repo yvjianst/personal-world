@@ -3,6 +3,11 @@ package cn.yujian.pw;
 import com.bergerkiller.bukkit.mw.WorldConfig;
 import com.bergerkiller.bukkit.mw.WorldConfigStore;
 import com.bergerkiller.bukkit.mw.WorldManager;
+import com.bergerkiller.bukkit.mw.WorldStartupLoadMode;
+import io.github.lumine1909.customworldheight.CustomWorldHeight;
+import org.bukkit.configuration.ConfigurationSection;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
 import com.sk89q.worldedit.bukkit.BukkitAdapter;
 import com.sk89q.worldguard.WorldGuard;
 import com.sk89q.worldguard.protection.flags.Flags;
@@ -68,7 +73,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             "schem", "schematic", "up", "cyl", "hcyl", "sphere", "hsphere", "pyramid",
             "walls", "faces", "move", "stack", "regen", "naturalize", "overlay", "flora");
     private static final String MENU_TITLE = "§6公开的个人世界";
+    /** 正在生成世界中的玩家，防止菜单连点重复创建 */
+    private final java.util.Set<String> creating = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static final String READY_MARK = ".pw-ready";
+    private static final String IMPORT_MARK = ".pw-imported";
 
     private String template = "muban";
     private String prefix = "";
@@ -96,6 +104,8 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     @Override
     public void onEnable() {
         loadSettings();
+        importWorlds();
+        recoverImportedWorlds();
         getLogger().info("个人世界已启用 | 模板=" + template + " | 前缀=" + (prefix.isEmpty() ? "(无，用玩家名)" : prefix)
                 + " | 空闲卸载=" + (idleMinutes > 0 ? idleMinutes + "分钟" : "关闭")
                 + " | 边界=" + (borderSize > 0 ? borderSize + "格" : "不设")
@@ -250,7 +260,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         for (World w : Bukkit.getWorlds()) {
             String n = w.getName().toLowerCase(Locale.ROOT);
             if (isSystemWorld(n)) continue;
-            protectWorld(w, n);
+            protectWorld(w, worldOwners.getOrDefault(n, n));
             applyBorder(w);
         }
     }
@@ -282,10 +292,143 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         return new File(worldsDir(), prefix + playerName);
     }
 
+    private void importWorlds() {
+        Path inbox = getDataFolder().toPath().resolve("imports");
+        try {
+            Files.createDirectories(inbox);
+            if (!getConfig().getBoolean("imports.enabled", true)) return;
+            try (Stream<Path> entries = Files.list(inbox)) {
+                for (Path entry : entries.filter(Files::isDirectory).toList()) {
+                    try {
+                        importWorld(entry);
+                    } catch (IOException | RuntimeException ex) {
+                        getLogger().warning("跳过导入 " + entry.getFileName() + "： " + ex.getMessage());
+                    }
+                }
+            }
+        } catch (IOException ex) {
+            getLogger().warning("读取个人世界导入目录失败： " + ex.getMessage());
+        }
+    }
+
+    private void importWorld(Path source) throws IOException {
+        String owner = source.getFileName().toString();
+        String name = owner.toLowerCase(Locale.ROOT);
+        if (!owner.matches("[A-Za-z0-9_]{1,16}") || isSystemWorld(name) || name.startsWith("pw_")) {
+            throw new IOException("目录名必须是玩家名，且不能使用系统世界名称");
+        }
+        String existingHome = playerHome.get(name);
+        if (existingHome != null && !name.equals(existingHome)) {
+            throw new IOException("玩家已有其他 home 绑定");
+        }
+        if (dirByName(name) != null || Bukkit.getWorld(name) != null || worldOwners.containsKey(name)) {
+            throw new IOException("同名世界已存在，保留当前世界和原档");
+        }
+        Path root = source;
+        if (!Files.isRegularFile(root.resolve("level.dat"))) {
+            try (Stream<Path> children = Files.list(source)) {
+                List<Path> roots = children.filter(Files::isDirectory)
+                        .filter(path -> Files.isRegularFile(path.resolve("level.dat"))).toList();
+                if (roots.size() == 1) root = roots.getFirst();
+            }
+        }
+        validateImport(root);
+        Path stage = Files.createTempDirectory(getDataFolder().toPath(), "import-stage-");
+        try {
+            for (String file : List.of("level.dat", "region", "entities", "poi", "data", "DIM-1", "DIM1", "datapacks")) {
+                Path src = root.resolve(file);
+                if (!Files.exists(src)) continue;
+                if (Files.isDirectory(src)) copyDir(src, stage.resolve(file));
+                else Files.copy(src, stage.resolve(file));
+            }
+            Files.deleteIfExists(stage.resolve("data/paper/metadata.dat"));
+            Files.writeString(stage.resolve(IMPORT_MARK), owner);
+            Files.move(stage, worldsDir().toPath().resolve(owner));
+            getLogger().info("导入完成 " + owner + "，玩家可使用 /pw home");
+            Path archive = getDataFolder().toPath().resolve("imported");
+            Files.createDirectories(archive);
+            Files.move(source, archive.resolve(owner + "-" + java.util.UUID.randomUUID()));
+        } finally {
+            deleteQuietly(stage.toFile());
+        }
+    }
+
+    private void validateImport(Path root) throws IOException {
+        try (Stream<Path> files = Files.walk(root)) {
+            if (files.anyMatch(Files::isSymbolicLink)) throw new IOException("存档包含符号链接");
+        }
+        try (var level = new GZIPInputStream(Files.newInputStream(root.resolve("level.dat")))) {
+            if (level.read() != 10 || level.readAllBytes().length < 3) {
+                throw new IOException("level.dat 不是有效的 Java 世界数据");
+            }
+        }
+        try (Stream<Path> regions = Files.list(root.resolve("region"))) {
+            if (regions.noneMatch(path -> Files.isRegularFile(path)
+                    && path.getFileName().toString().matches("r\\.-?\\d+\\.-?\\d+\\.mca")
+                    && path.toFile().length() > 8192)) {
+                throw new IOException("找不到有效的主世界区块文件");
+            }
+        }
+    }
+
+    private boolean isImported(File dir) {
+        return dir != null && new File(dir, IMPORT_MARK).isFile();
+    }
+
+    private void recoverImportedWorlds() {
+        File[] worlds = worldsDir().listFiles(File::isDirectory);
+        if (worlds == null) return;
+        for (File dir : worlds) {
+            if (!isImported(dir)) continue;
+            String owner = dir.getName();
+            String name = owner.toLowerCase(Locale.ROOT);
+            if (!worldOwners.containsKey(name)) {
+                worldOwners.put(name, owner);
+                playerHome.putIfAbsent(name, name);
+                syncWorldEntry(name);
+            }
+            WorldConfig cfg = WorldConfig.get(name);
+            cfg.setStartupLoadMode(WorldStartupLoadMode.IGNORE);
+            cfg.setChunkGeneratorName("");
+        }
+        WorldConfigStore.saveAll();
+    }
+
+    private void preserveImportHeight(String name) {
+        if (!getConfig().getBoolean("imports.preserve-height", true)
+                || !Bukkit.getPluginManager().isPluginEnabled("CustomWorldHeight")) return;
+        var heightPlugin = CustomWorldHeight.plugin;
+        YamlConfiguration effective = new YamlConfiguration();
+        for (String key : heightPlugin.getConfig().getKeys(false)) {
+            ConfigurationSection rule = heightPlugin.getConfig().getConfigurationSection(key);
+            if (rule == null || name.equalsIgnoreCase(rule.getString("world"))
+                    || ("minecraft:" + name).equalsIgnoreCase(rule.getString("world"))) continue;
+            ConfigurationSection copy = effective.createSection(key, rule.getValues(false));
+            String regex = copy.getString("regex");
+            if (regex != null) {
+                copy.set("regex", "^(?!(?i:(?:minecraft:)?" + Pattern.quote(name) + ")$)(?:" + regex + ")");
+            }
+        }
+        CustomWorldHeight.levelConfig.readData(effective);
+    }
+
+    private World createLoadedWorld(File dir, String name) {
+        boolean preserveHeight = isImported(dir) && getConfig().getBoolean("imports.preserve-height", true)
+                && Bukkit.getPluginManager().isPluginEnabled("CustomWorldHeight");
+        try {
+            if (preserveHeight) preserveImportHeight(name);
+            return new WorldCreator(name).createWorld();
+        } finally {
+            if (preserveHeight) CustomWorldHeight.levelConfig.readData(CustomWorldHeight.plugin.getConfig());
+        }
+    }
+
     // ===== 万用加载器：把各种结构的存档整理成 Paper 能直接读的根目录 =====
 
     private boolean prepareWorldDir(File dir) {
         if (dir == null || !dir.isDirectory()) return false;
+        if (isImported(dir)) return new File(dir, "level.dat").isFile()
+                && regionBytes(new File(dir, "region")) > 8192;
         normalizeDirEntries(dir);
         long rootBytes = regionBytes(new File(dir, "region"));
         File src = findDataDir(dir, 0);
@@ -400,12 +543,15 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             return;
         }
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
-            prepareWorldDir(dir);
+            boolean ready = prepareWorldDir(dir);
             Bukkit.getScheduler().runTask(this, () -> {
                 if (Bukkit.getWorld(worldName) == null) {
                     try {
-                        new WorldCreator(worldName).createWorld();
-                        getLogger().info("已加载世界 " + worldName);
+                        if (!ready) {
+                            getLogger().warning("存档不完整，取消加载 " + worldName);
+                        } else if (createLoadedWorld(dir, worldName) != null) {
+                            getLogger().info("已加载世界 " + worldName);
+                        }
                     } catch (Throwable t) {
                         getLogger().severe("加载世界失败 " + worldName + ": " + t);
                     }
@@ -583,6 +729,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             if (args.length == 0) {
                 p.sendMessage("§6===== 个人世界 =====");
                 p.sendMessage("§f/pw create §7- 创建你的个人世界");
+                p.sendMessage("§f/pw enter §7- 一键进入：没世界就建，有世界就进");
                 p.sendMessage("§f/pw home §7- 回到自己的世界");
                 p.sendMessage("§f/pw menu §7- 打开公开世界菜单");
                 p.sendMessage("§f/pw visit <玩家> §7- 进入别人的世界（公开直接进，未公开要授权）");
@@ -603,6 +750,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     if (!p.hasPermission("pw.create")) { p.sendMessage("§c你没有创建个人世界的权限"); return true; }
                     create(sender, p.getName(), p);
                 }
+                case "enter" -> enterPersonalWorld(p);
                 case "home" -> teleportHome(p);
                 case "log" -> {
                     String myWorld = homeWorldOf(p.getName());
@@ -764,9 +912,8 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     if (tw == null) {
                         File td = dirByName(wn);
                         if (td == null) { sender.sendMessage("§c没有这个世界: " + wn); return true; }
-                        prepareWorldDir(td);
                         try {
-                            tw = new WorldCreator(wn).createWorld();
+                            if (prepareWorldDir(td)) tw = createLoadedWorld(td, wn);
                         } catch (Throwable t) {
                             getLogger().severe("加载世界失败 " + wn + ": " + t);
                         }
@@ -916,6 +1063,35 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             return true;
         }
         return false;
+    }
+
+    /**
+     * 一键入口：给菜单按钮用。
+     * 已有世界就直接进，没有世界且有 pw.create 就建一个，没权限只提示，不动任何数据、不占任何次数。
+     */
+    private void enterPersonalWorld(Player p) {
+        String bound = homeWorldOf(p.getName());
+        File dir = dirByName(bound);
+        if (dir == null) dir = dirByName(worldNameOf(p.getName()));
+        if (dir != null) {
+            teleportHome(p);
+            return;
+        }
+        String wn = worldNameOf(p.getName());
+        if (RESERVED.contains(wn)) {
+            p.sendMessage("§c这个世界名与系统世界冲突，无法创建，请联系管理员");
+            return;
+        }
+        if (!p.hasPermission("pw.create")) {
+            p.sendMessage("§c你还没有个人世界，当前也没有创建权限，请联系管理员开通");
+            return;
+        }
+        if (creating.contains(wn)) {
+            p.sendMessage("§e你的个人世界正在生成，请稍等一下");
+            return;
+        }
+        p.sendMessage("§7你还没有个人世界，正在为你创建...");
+        create(p, p.getName(), p);
     }
 
     private void teleportHome(Player p) {
@@ -1111,10 +1287,11 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         } catch (IOException ex) {
             getLogger().warning("清理元数据失败 " + n + ": " + ex.getMessage());
         }
-        protectWorld(world, ownerOf(dir));
+        protectWorld(world, worldOwners.getOrDefault(n, ownerOf(dir)));
         applyBorder(world);
         try {
             String custom = worldSpawns.get(n);
+            if (custom == null && isImported(dir) && getConfig().getBoolean("imports.preserve-spawn", true)) return;
             int sx = spawnX;
             int sy = spawnY;
             int sz = spawnZ;
@@ -1337,7 +1514,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         List<String> out = new ArrayList<>();
         if (cmd.getName().equalsIgnoreCase("pw")) {
             if (args.length == 1) {
-                for (String s : List.of("create", "home", "visit", "list", "trust", "untrust", "kick", "who",
+                for (String s : List.of("create", "enter", "home", "visit", "list", "trust", "untrust", "kick", "who",
                         "setspawn", "log", "delete", "public", "menu")) {
                     if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) out.add(s);
                 }
@@ -1393,6 +1570,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             return;
         }
 
+        creating.add(name);
         sender.sendMessage("§7正在生成个人世界 " + name + " ...");
         Bukkit.getScheduler().runTaskAsynchronously(this, () -> {
             try {
@@ -1401,7 +1579,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             } catch (Exception ex) {
                 getLogger().severe("复制世界失败 " + name + ": " + ex);
                 deleteQuietly(dir);
-                Bukkit.getScheduler().runTask(this, () -> sender.sendMessage("§c创建失败，请查看控制台"));
+                Bukkit.getScheduler().runTask(this, () -> {
+                    creating.remove(name);
+                    sender.sendMessage("§c创建失败，请查看控制台");
+                });
                 return;
             }
             Bukkit.getScheduler().runTask(this, () -> finishCreate(sender, name, online));
@@ -1432,6 +1613,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         }
 
         if (world == null) {
+            creating.remove(name);
             sender.sendMessage("§c世界创建失败，请查看控制台日志");
             return;
         }
@@ -1472,6 +1654,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             online.setGameMode(GameMode.CREATIVE);
             online.teleport(world.getSpawnLocation());
         }
+        creating.remove(name);
     }
 
     private String flatSettings() {
