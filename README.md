@@ -88,7 +88,18 @@ template: muban           # 模板世界，必须常驻加载
 prefix: ""                # 世界目录名前缀，留空就用玩家名
 idle-unload-minutes: 5    # 没人多久后卸载，0 关掉
 border-size: 1024         # 建造边界边长，0 不设
+log-transfers: true       # 记录进出个人世界的传送
 ```
+
+## 传送记录
+
+进出个人世界的传送会写进 `plugins/PersonalWorld/transfers.yml`：
+
+```yaml
+'2026-12-04/14:20:11': ' CaperQwQ 玩家从[ plot501 ]传送至[ caper ]世界.'
+```
+
+只在源世界或目标世界是个人世界时才记，主世界之间来回不记。同一秒多次会自动加 `#2`、`#3` 后缀。不想要就把 `log-transfers` 设成 false。
 
 ## 踩过的坑
 

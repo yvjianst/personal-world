@@ -32,6 +32,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.event.player.PlayerCommandPreprocessEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
@@ -43,7 +44,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -72,6 +75,9 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private final Set<String> publicWorlds = new HashSet<>();
     private File dataFile;
     private YamlConfiguration data;
+    private boolean logTransfers = true;
+    private File transferFile;
+    private YamlConfiguration transferData;
 
     @Override
     public void onEnable() {
@@ -86,16 +92,32 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         data = YamlConfiguration.loadConfiguration(dataFile);
         publicWorlds.addAll(data.getStringList("public-worlds"));
 
+        logTransfers = getConfig().getBoolean("log-transfers", true);
+        transferFile = new File(getDataFolder(), "transfers.yml");
+        transferData = YamlConfiguration.loadConfiguration(transferFile);
+
         getLogger().info("个人世界已启用 | 模板=" + template + " | 前缀=" + (prefix.isEmpty() ? "(无，用玩家名)" : prefix)
                 + " | 空闲卸载=" + (idleMinutes > 0 ? idleMinutes + "分钟" : "关闭")
                 + " | 边界=" + (borderSize > 0 ? borderSize + "格" : "不设")
-                + " | 公开世界=" + publicWorlds.size());
+                + " | 公开世界=" + publicWorlds.size()
+                + " | 传送记录=" + (logTransfers ? "开" : "关"));
         Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskLater(this, this::protectExisting, 80L);
         if (getCommand("pw") != null) getCommand("pw").setTabCompleter(this);
         if (getCommand("pwadmin") != null) getCommand("pwadmin").setTabCompleter(this);
         if (idleMinutes > 0) {
             Bukkit.getScheduler().runTaskTimer(this, this::autoUnload, 20L * 60, 20L * 60);
+        }
+    }
+
+    @Override
+    public void onDisable() {
+        if (transferData != null && transferFile != null) {
+            try {
+                transferData.save(transferFile);
+            } catch (IOException e) {
+                getLogger().warning("保存传送记录失败: " + e);
+            }
         }
     }
 
@@ -523,6 +545,36 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             it.setItemMeta(m);
         }
         return it;
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onTeleport(PlayerTeleportEvent e) {
+        if (!logTransfers) return;
+        String from = e.getFrom().getWorld().getName().toLowerCase(Locale.ROOT);
+        String to = e.getTo() == null ? from : e.getTo().getWorld().getName().toLowerCase(Locale.ROOT);
+        if (!isPersonalWorld(from) && !isPersonalWorld(to)) return;
+        logTransfer(e.getPlayer(), from, to);
+    }
+
+    private boolean isPersonalWorld(String n) {
+        if (RESERVED.contains(n) || n.startsWith("plot")) return false;
+        return dirByName(n) != null;
+    }
+
+    private void logTransfer(Player p, String from, String to) {
+        String base = new SimpleDateFormat("yyyy-MM-dd/HH:mm:ss").format(new Date());
+        String msg = " " + p.getName() + " 玩家从[ " + from + " ]传送至[ " + to + " ]世界.";
+        String key = base;
+        int i = 2;
+        while (transferData.contains(key)) {
+            key = base + "#" + i++;
+        }
+        transferData.set(key, msg);
+        try {
+            transferData.save(transferFile);
+        } catch (IOException ex) {
+            getLogger().warning("写传送记录失败: " + ex);
+        }
     }
 
     @EventHandler

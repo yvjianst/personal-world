@@ -12,3 +12,6 @@ idle-unload-minutes: 5
 # 个人世界建造边界边长（方块数，以 0,0 为中心），0 = 不设边界
 # 1024 表示覆盖 -512 ~ +512，足够建大型建筑，也能控制地图文件膨胀
 border-size: 1024
+
+# 记录玩家进出个人世界的传送，写进 transfers.yml，true/false
+log-transfers: true
