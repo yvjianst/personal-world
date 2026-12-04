@@ -85,6 +85,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private int spawnZ = 0;
     private boolean spawnAuto = false;
     private final Map<String, String> worldSpawns = new HashMap<>();
+    private final Map<String, String> worldOwners = new HashMap<>();
 
     @Override
     public void onEnable() {
@@ -101,6 +102,11 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         if (data.isConfigurationSection("spawns")) {
             for (String k : data.getConfigurationSection("spawns").getKeys(false)) {
                 worldSpawns.put(k.toLowerCase(Locale.ROOT), data.getString("spawns." + k));
+            }
+        }
+        if (data.isConfigurationSection("owners")) {
+            for (String k : data.getConfigurationSection("owners").getKeys(false)) {
+                worldOwners.put(k.toLowerCase(Locale.ROOT), data.getString("owners." + k));
             }
         }
 
@@ -392,6 +398,17 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         savePublicData();
     }
 
+    /** 玩家自己的世界：优先按“前缀+玩家名”找，找不到再查绑定的世界 */
+    private String homeWorldOf(String playerName) {
+        if (worldDirOf(playerName).isDirectory()) return worldNameOf(playerName);
+        for (Map.Entry<String, String> e : worldOwners.entrySet()) {
+            if (e.getValue().equalsIgnoreCase(playerName) && dirByName(e.getKey()) != null) {
+                return e.getKey().toLowerCase(Locale.ROOT);
+            }
+        }
+        return worldNameOf(playerName);
+    }
+
     private void savePublicData() {
         try {
             data.set("public-worlds", new ArrayList<>(publicWorlds));
@@ -518,7 +535,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     }
                 }
                 case "setspawn" -> {
-                    String my = worldNameOf(p.getName());
+                    String my = homeWorldOf(p.getName());
                     if (!p.getWorld().getName().equalsIgnoreCase(my)) {
                         p.sendMessage("§c只能在自己的世界里设置出生点");
                         return true;
@@ -543,6 +560,8 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 sender.sendMessage("§e/pwadmin unload <世界名> §7卸载省内存");
                 sender.sendMessage("§e/pwadmin border <边长|off> §7设置或关闭所有个人世界边界");
                 sender.sendMessage("§e/pwadmin setspawn <世界名> [x y z] §7给任意世界设出生点");
+                sender.sendMessage("§e/pwadmin assign <世界名> <玩家> §7把世界绑给某个玩家，他 /pw home 直接进");
+                sender.sendMessage("§e/pwadmin goto <世界名> §7进任意世界，不会触发重新生成");
                 return true;
             }
             String sub = args[0].toLowerCase(Locale.ROOT);
@@ -604,6 +623,41 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     saveWorldSpawn(wn, x, y, z);
                     sender.sendMessage("§a已把 " + wn + " 的出生点设为 " + x + " " + y + " " + z);
                 }
+                case "assign" -> {
+                    if (args.length < 3) { sender.sendMessage("§e用法: /pwadmin assign <世界名> <玩家>"); return true; }
+                    String an = args[1].toLowerCase(Locale.ROOT);
+                    File wd = dirByName(an);
+                    if (wd == null) { sender.sendMessage("§c没有这个世界: " + an); return true; }
+                    String owner = args[2];
+                    worldOwners.put(an, owner);
+                    data.set("owners." + an, owner);
+                    savePublicData();
+                    World aw = Bukkit.getWorld(an);
+                    if (aw != null) protectWorld(aw, owner);
+                    sender.sendMessage("§a已把 " + an + " 绑定给 " + owner + "，对方 /pw home 会直接进这个世界");
+                }
+                case "goto" -> {
+                    if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin goto <世界名>"); return true; }
+                    if (!(sender instanceof Player gp)) { sender.sendMessage("§c该命令只能由玩家执行"); return true; }
+                    String gn = args[1].toLowerCase(Locale.ROOT);
+                    File gd = dirByName(gn);
+                    if (gd == null) { sender.sendMessage("§c没有这个世界: " + gn); return true; }
+                    World gw = Bukkit.getWorld(gn);
+                    if (gw != null) {
+                        applyBorder(gw);
+                        gp.teleport(gw.getSpawnLocation());
+                        sender.sendMessage("§a已进入 " + gw.getName());
+                        return true;
+                    }
+                    sender.sendMessage("§7正在加载 " + gn + " ...");
+                    loadAndRun(gd, gn, () -> {
+                        World lw = Bukkit.getWorld(gn);
+                        if (lw == null) { sender.sendMessage("§c加载失败: " + gn); return; }
+                        applyBorder(lw);
+                        gp.teleport(lw.getSpawnLocation());
+                        sender.sendMessage("§a已进入 " + lw.getName());
+                    });
+                }
                 case "border" -> {
                     if (args.length < 2) { sender.sendMessage("§e用法: /pwadmin border <边长|off>"); return true; }
                     String v = args[1].toLowerCase(Locale.ROOT);
@@ -646,7 +700,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     }
 
     private void teleportHome(Player p) {
-        String name = worldNameOf(p.getName());
+        String name = homeWorldOf(p.getName());
         World w = Bukkit.getWorld(name);
         if (w != null) {
             applyBorder(w);
@@ -654,8 +708,8 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             p.sendMessage("§a已回到个人世界");
             return;
         }
-        File dir = worldDirOf(p.getName());
-        if (!dir.isDirectory()) {
+        File dir = dirByName(name);
+        if (dir == null) {
             p.sendMessage("§c你还没有个人世界，使用 /pw create 创建");
             return;
         }
@@ -797,6 +851,20 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             it.setItemMeta(m);
         }
         return it;
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onCommandPre(PlayerCommandPreprocessEvent e) {
+        String msg = e.getMessage().trim();
+        String lower = msg.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("/mw load") && !lower.startsWith("/myworlds load")) return;
+        String[] parts = msg.split("\\s+");
+        if (parts.length < 3) return;
+        String target = parts[2].toLowerCase(Locale.ROOT);
+        if (dirByName(target) == null) return;
+        e.setCancelled(true);
+        e.getPlayer().sendMessage("§c这是个人世界，别用 /mw load。MyWorlds 会按默认生成器把存档重建掉。");
+        e.getPlayer().sendMessage("§7用 §f/pw home §7进去，管理员用 §f/pwadmin goto " + target);
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

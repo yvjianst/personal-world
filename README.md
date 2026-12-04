@@ -68,6 +68,7 @@ powershell -ExecutionPolicy Bypass -File build.ps1
 | `/pwadmin list` | 所有个人世界总览，带大小和在线人数 |
 | `/pwadmin unload <世界名>` | 手动卸载省内存 |
 | `/pwadmin border <边长|off>` | 给所有个人世界开/关建造边界，立即生效并写回配置 |
+| `/pwadmin setspawn <世界名> [x y z]` | 给任意世界设出生点，不带坐标就用自己脚下，存进 data.yml |
 
 ## 权限
 
