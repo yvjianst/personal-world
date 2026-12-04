@@ -1,0 +1,25 @@
+name: PersonalWorld
+version: '1.7'
+main: cn.yujian.pw.PersonalWorldPlugin
+api-version: '1.21'
+depend: [My_Worlds]
+softdepend: [WorldGuard, FastAsyncWorldEdit, LuckPerms]
+author: 羽间筑趣
+description: 玩家自助创建个人超平坦世界，世界由 MyWorlds 托管，WorldGuard 提供区域保护 + 建筑工具按世界限制
+commands:
+  pw:
+    description: 个人世界（create/home/trust/untrust）
+    usage: /pw create|home|trust <玩家>|untrust <玩家>
+  pwadmin:
+    description: 个人世界管理
+    usage: /pwadmin create <玩家>|delete <世界名>|protect <世界名> <主人>
+permissions:
+  pw.create:
+    description: 允许创建个人世界
+    default: true
+  pw.admin:
+    description: 个人世界管理员
+    default: op
+
+
+
