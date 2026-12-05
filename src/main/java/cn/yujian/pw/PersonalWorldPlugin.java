@@ -108,6 +108,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             "threepointcircle", "triangle", "warp", "voltmeter", "checkervoxeldisc",
             "blockreset", "blockresetsurface");
 
+    /** 建筑权限组：节点全在这里，挂到玩家身上时带 world 上下文，只在该世界生效 */
+    private static final String BUILD_GROUP = "pw_build";
+    private static final int BUILD_GROUP_VERSION = 1;
+
     private String template = "muban";
     private String prefix = "";
     private int idleMinutes = 5;
@@ -146,6 +150,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getScheduler().runTaskLater(this, this::protectExisting, 80L);
         Bukkit.getScheduler().runTaskLater(this, this::reconcileWorldEntries, 100L);
+        Bukkit.getScheduler().runTaskLater(this, this::ensureBuildGroup, 20L);
         if (getCommand("pw") != null) getCommand("pw").setTabCompleter(this);
         if (getCommand("pwadmin") != null) getCommand("pwadmin").setTabCompleter(this);
         startTasks();
@@ -2109,9 +2114,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     }
 
     private void grantAccess(String worldName, String playerName) {
+        String key = worldName.toLowerCase(Locale.ROOT);
         runLp("lp user " + playerName + " permission set pw.visit." + worldName + " true");
         runLp("lp user " + playerName + " permission set worldguard.region.bypass." + worldName + " true");
-        String key = worldName.toLowerCase(Locale.ROOT);
+        runLp("lp user " + playerName + " parent add " + BUILD_GROUP + " world=" + key);
         List<String> list = worldTrusted.computeIfAbsent(key, k -> new ArrayList<>());
         if (list.stream().noneMatch(n -> n.equalsIgnoreCase(playerName))) list.add(playerName);
         syncWorldEntry(key);
@@ -2122,9 +2128,10 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     }
 
     private void revokeAccess(String worldName, String playerName) {
+        String key = worldName.toLowerCase(Locale.ROOT);
         runLp("lp user " + playerName + " permission unset pw.visit." + worldName);
         runLp("lp user " + playerName + " permission unset worldguard.region.bypass." + worldName);
-        String key = worldName.toLowerCase(Locale.ROOT);
+        runLp("lp user " + playerName + " parent remove " + BUILD_GROUP + " world=" + key);
         List<String> list = worldTrusted.get(key);
         if (list != null) {
             list.removeIf(n -> n.equalsIgnoreCase(playerName));
@@ -2143,6 +2150,36 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private void runLp(String cmd) {
         boolean ok = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), cmd);
         if (!ok) getLogger().warning("LuckPerms 命令未执行成功: " + cmd);
+    }
+
+    /** 建筑权限组只同步一次，节点改了把 BUILD_GROUP_VERSION 加一 */
+    private void ensureBuildGroup() {
+        File mark = new File(getDataFolder(), ".pw-buildgroup");
+        try {
+            if (mark.exists() && Files.readString(mark.toPath()).trim().equals(String.valueOf(BUILD_GROUP_VERSION))) {
+                return;
+            }
+        } catch (IOException ignored) {
+        }
+        runLp("lp creategroup " + BUILD_GROUP);
+        runLp("lp group " + BUILD_GROUP + " meta setdisplayname 世界建筑");
+        int n = 0;
+        for (String node : BUILD_NODES) {
+            runLp("lp group " + BUILD_GROUP + " permission set " + node + " true");
+            n++;
+        }
+        runLp("lp group " + BUILD_GROUP + " permission set voxelsniper.sniper true");
+        n++;
+        for (String b : VS_BRUSHES) {
+            runLp("lp group " + BUILD_GROUP + " permission set voxelsniper.brush." + b + " true");
+            n++;
+        }
+        try {
+            Files.writeString(mark.toPath(), String.valueOf(BUILD_GROUP_VERSION));
+        } catch (IOException ex) {
+            getLogger().warning("写建筑组标记失败: " + ex.getMessage());
+        }
+        getLogger().info("建筑权限组 " + BUILD_GROUP + " 已同步 " + n + " 个节点");
     }
 
     private Location mainSpawn() {
