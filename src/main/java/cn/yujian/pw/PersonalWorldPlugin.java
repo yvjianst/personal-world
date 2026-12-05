@@ -83,7 +83,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
     private final Map<java.util.UUID, PermissionAttachment> buildAttachments = new HashMap<>();
     /** 个人世界内开放的建筑工具权限，和地皮包同一套节点 */
     private static final List<String> BUILD_NODES = List.of(
-            "fawe.permpack.basic", "fawe.voxelbrush",
+            "fawe.permpack.basic", "fawe.worldguard", "fawe.voxelbrush",
             "axiom.use", "axiom.build.*", "axiom.editor.*", "axiom.tool.*",
             "axiom.builder_tool.*", "axiom.capability.*", "axiom.chunk.*",
             "axiom.player.*", "axiom.entity.*",
@@ -1053,26 +1053,54 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 }
                 case "delete" -> deleteSelf(p);
                 case "trust" -> {
-                    if (args.length < 2) { p.sendMessage("§e用法: /pw trust <玩家>"); return true; }
                     String my = managedWorldOf(p);
                     if (dirByName(my) == null || !isOwner(my, p.getName())) {
                         p.sendMessage("§c你没有正在管理的世界，先 /pw create");
                         return true;
                     }
-                    grantAccess(my, args[1]);
-                    p.sendMessage("§a已授权 §f" + args[1] + " §a在 §f" + my + " §a建造，对方可用 §f/pw visit " + p.getName() + " §a进入");
+                    if (args.length < 2) {
+                        List<String> tr = worldTrusted.getOrDefault(my, List.of());
+                        p.sendMessage("§6===== " + my + " 信任名单 =====");
+                        if (tr.isEmpty()) {
+                            p.sendMessage("§7还没有信任任何人");
+                        } else {
+                            for (String t : tr) {
+                                p.sendMessage("§f- " + t + (isOwner(my, t) ? " §7(管理者)" : ""));
+                            }
+                        }
+                        p.sendMessage("§7用法: /pw trust <玩家> §8给某人建造与进入权限");
+                        return true;
+                    }
+                    String target = args[1];
+                    if (!target.matches("[A-Za-z0-9_]{1,16}")) { p.sendMessage("§c玩家名不合法"); return true; }
+                    if (target.equalsIgnoreCase(p.getName())) { p.sendMessage("§c不用信任自己，你本来就是主人"); return true; }
+                    if (isOwner(my, target)) { p.sendMessage("§f" + target + " §7已经是管理者，权限比信任更高"); return true; }
+                    grantAccess(my, target);
+                    p.sendMessage("§a已授权 §f" + target + " §a在 §f" + my + " §a建造，对方可用 §f/pw visit " + p.getName() + " §a进入");
                 }
                 case "untrust" -> {
-                    if (args.length < 2) { p.sendMessage("§e用法: /pw untrust <玩家>"); return true; }
                     String my = managedWorldOf(p);
                     if (!isOwner(my, p.getName())) { p.sendMessage("§c你没有正在管理的世界"); return true; }
-                    revokeAccess(my, args[1]);
-                    Player target = Bukkit.getPlayerExact(args[1]);
-                    if (target != null && target.getWorld().getName().equalsIgnoreCase(my)) {
-                        target.teleport(mainSpawn());
-                        target.sendMessage("§e" + p.getName() + " 撤销了你在其个人世界的权限，已送回主世界");
+                    if (args.length < 2) {
+                        List<String> tr = worldTrusted.getOrDefault(my, List.of());
+                        p.sendMessage("§6===== " + my + " 信任名单 =====");
+                        if (tr.isEmpty()) p.sendMessage("§7还没有信任任何人");
+                        else for (String t : tr) p.sendMessage("§f- " + t + (isOwner(my, t) ? " §7(管理者)" : ""));
+                        p.sendMessage("§7用法: /pw untrust <玩家> §8撤销建造与进入权限");
+                        return true;
                     }
-                    p.sendMessage("§a已撤销 §f" + args[1] + " §a的建造与进入权限");
+                    String target = args[1];
+                    if (isOwner(my, target)) { p.sendMessage("§c" + target + " 是管理者，请用 /pw owner remove 处理"); return true; }
+                    List<String> tr = worldTrusted.getOrDefault(my, List.of());
+                    boolean inList = tr.stream().anyMatch(n -> n.equalsIgnoreCase(target));
+                    if (!inList) { p.sendMessage("§c" + target + " 不在信任名单里"); return true; }
+                    revokeAccess(my, target);
+                    Player tp = Bukkit.getPlayerExact(target);
+                    if (tp != null && tp.getWorld().getName().equalsIgnoreCase(my)) {
+                        tp.teleport(mainSpawn());
+                        tp.sendMessage("§e" + p.getName() + " 撤销了你在其个人世界的权限，已送回主世界");
+                    }
+                    p.sendMessage("§a已撤销 §f" + target + " §a对 §f" + my + " §a的建造与进入权限");
                 }
                 case "kick" -> {
                     if (args.length < 2) { p.sendMessage("§e用法: /pw kick <玩家>"); return true; }
