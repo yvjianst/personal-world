@@ -848,7 +848,7 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                 p.sendMessage("§f/pw menu §7- 打开公开世界菜单");
                 p.sendMessage("§f/pw visit <玩家> §7- 进入别人的世界（公开直接进，未公开要授权）");
                 p.sendMessage("§f/pw list §7- 查看你能进的世界");
-                p.sendMessage("§f/pw public [on|off] §7- 公开或关闭自己的世界");
+                p.sendMessage("§f/pw public [世界名] [on|off] §7- 公开或关闭世界，省略世界名默认自己的家世界");
                 p.sendMessage("§f/pw trust <玩家> §7- 授权对方进入并建造");
                 p.sendMessage("§f/pw untrust <玩家> §7- 撤销授权并送出世界");
                 p.sendMessage("§f/pw kick <玩家> §7- 把自己世界里的人请出去");
@@ -894,32 +894,61 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                         p.sendMessage("§c你还没有个人世界，先 /pw create");
                         return true;
                     }
-                    boolean target;
-                    if (args.length >= 2) {
-                        String a = args[1].toLowerCase(Locale.ROOT);
-                        if (!a.equals("on") && !a.equals("off") && !a.equals("open") && !a.equals("close")) {
-                            p.sendMessage("§e用法: /pw public [on|off]");
+                    String worldArg = null;
+                    Boolean stateArg = null;
+                    boolean bad = false;
+                    for (int i = 1; i < args.length; i++) {
+                        String a = args[i].toLowerCase(Locale.ROOT);
+                        if (a.equals("on") || a.equals("open")) {
+                            if (stateArg != null) { bad = true; break; }
+                            stateArg = true;
+                        } else if (a.equals("off") || a.equals("close")) {
+                            if (stateArg != null) { bad = true; break; }
+                            stateArg = false;
+                        } else if (worldArg == null) {
+                            worldArg = args[i];
+                        } else {
+                            bad = true;
+                            break;
+                        }
+                    }
+                    if (bad) {
+                        p.sendMessage("§e用法: /pw public [世界名] [on|off]");
+                        return true;
+                    }
+                    String targetWorld;
+                    if (worldArg == null) {
+                        targetWorld = my;
+                    } else {
+                        File d = dirByName(worldArg);
+                        if (d == null) {
+                            p.sendMessage("§c没有找到这个世界: " + worldArg);
                             return true;
                         }
-                        target = a.equals("on") || a.equals("open");
-                    } else {
-                        target = !isPublic(my);
+                        targetWorld = d.getName().toLowerCase(Locale.ROOT);
+                        String owner = worldOwners.get(targetWorld);
+                        if (owner == null) owner = ownerOf(d);
+                        if (!owner.equalsIgnoreCase(p.getName()) && !p.hasPermission("pw.admin")) {
+                            p.sendMessage("§c这个世界不属于你");
+                            return true;
+                        }
                     }
-                    setPublic(my, target);
+                    boolean target = stateArg != null ? stateArg : !isPublic(targetWorld);
+                    setPublic(targetWorld, target);
                     if (target) {
-                        p.sendMessage("§a你的个人世界已公开，所有人可用 §f/pw visit " + p.getName() + " §a或从 §f/pw menu §a进入");
+                        p.sendMessage("§a已公开 §f" + targetWorld + "§a，所有人可用 §f/pw visit " + p.getName() + " §a或从 §f/pw menu §a进入");
                     } else {
                         int kicked = 0;
                         for (Player pl : new ArrayList<>(Bukkit.getOnlinePlayers())) {
-                            if (!pl.getWorld().getName().equalsIgnoreCase(my)) continue;
+                            if (!pl.getWorld().getName().equalsIgnoreCase(targetWorld)) continue;
                             if (pl.getName().equalsIgnoreCase(p.getName())) continue;
                             if (pl.hasPermission("pw.admin")) continue;
-                            if (pl.hasPermission("pw.visit." + my) || pl.hasPermission("worldguard.region.bypass." + my)) continue;
+                            if (pl.hasPermission("pw.visit." + targetWorld) || pl.hasPermission("worldguard.region.bypass." + targetWorld)) continue;
                             pl.teleport(mainSpawn());
                             pl.sendMessage("§e" + p.getName() + " 关闭了个人世界公开，已送你回主世界");
                             kicked++;
                         }
-                        p.sendMessage("§7你的个人世界已取消公开，只有被你授权的人能进入"
+                        p.sendMessage("§7已取消公开 §f" + targetWorld + "§7，只有被你授权的人能进入"
                                 + (kicked > 0 ? "§7，已送出 §f" + kicked + " §7人" : ""));
                     }
                 }
@@ -1658,8 +1687,22 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
                     if (s.startsWith(args[0].toLowerCase(Locale.ROOT))) out.add(s);
                 }
             } else if (args.length == 2 && args[0].equalsIgnoreCase("public")) {
+                String pre = args[1].toLowerCase(Locale.ROOT);
                 for (String s : List.of("on", "off")) {
-                    if (s.startsWith(args[1].toLowerCase(Locale.ROOT))) out.add(s);
+                    if (s.startsWith(pre)) out.add(s);
+                }
+                if (sender instanceof Player pp) {
+                    for (Map.Entry<String, String> e : worldOwners.entrySet()) {
+                        if (e.getValue() != null && e.getValue().equalsIgnoreCase(pp.getName())
+                                && e.getKey().startsWith(pre)) {
+                            out.add(e.getKey());
+                        }
+                    }
+                }
+            } else if (args.length == 3 && args[0].equalsIgnoreCase("public")) {
+                String pre = args[2].toLowerCase(Locale.ROOT);
+                for (String s : List.of("on", "off")) {
+                    if (s.startsWith(pre)) out.add(s);
                 }
             } else if (args.length == 2 && (args[0].equalsIgnoreCase("visit")
                     || args[0].equalsIgnoreCase("trust") || args[0].equalsIgnoreCase("untrust")
