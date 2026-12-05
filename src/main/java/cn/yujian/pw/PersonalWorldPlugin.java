@@ -93,6 +93,20 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
             "bettergopaint.use", "headdb.basic", "debugstickpro.basic", "gobrush.use");
     private static final String READY_MARK = ".pw-ready";
     private static final String IMPORT_MARK = ".pw-imported";
+    /** VoxelSniper 开放的刷子：只放建筑常用；刷怪、放火、雷击、整区块重生、克隆与移动不给 */
+    private static final List<String> VS_BRUSHES = List.of(
+            "voxel", "ball", "disc", "voxeldisc", "voxeldiscface", "cylinder",
+            "ellipse", "ellipsoid", "blob", "splatterball", "splatterdisc",
+            "splatteroverlay", "splattervoxel", "splattervoxeldisc", "overlay", "underlay",
+            "filldown", "flat", "clean", "snow", "snowcone", "drain",
+            "set", "erode", "erodeblend", "extrude", "line", "ring", "comet",
+            "canyon", "canyonselection", "dome", "ocean", "flatocean",
+            "generatetree", "tree", "rot2d", "rot2dvert", "rot3d", "rotation",
+            "ruler", "scanner", "stencil", "stencillist", "sign", "signoverwrite",
+            "blend", "blendball", "blenddisc", "blendvoxel", "blendvoxeldisc",
+            "painting", "jaggedline", "pull", "spline", "spiral", "spiralstaircase",
+            "threepointcircle", "triangle", "warp", "voltmeter", "checkervoxeldisc",
+            "blockreset", "blockresetsurface");
 
     private String template = "muban";
     private String prefix = "";
@@ -267,12 +281,15 @@ public class PersonalWorldPlugin extends JavaPlugin implements Listener, TabComp
         try {
             PermissionAttachment att = p.addAttachment(this);
             for (String node : BUILD_NODES) att.setPermission(node, true);
+            att.setPermission("voxelsniper.sniper", true);
+            for (String b : VS_BRUSHES) att.setPermission("voxelsniper.brush." + b, true);
             p.recalculatePermissions();
             buildAttachments.put(p.getUniqueId(), att);
             getLogger().info("建筑权限已挂载 " + p.getName() + " @" + n
                     + "，自检 fawe=" + p.hasPermission("fawe.permpack.basic")
                     + " axiom=" + p.hasPermission("axiom.use")
-                    + " arceon=" + p.hasPermission("arceon.basic"));
+                    + " arceon=" + p.hasPermission("arceon.basic")
+                    + " vs=" + p.hasPermission("voxelsniper.sniper"));
             p.sendMessage("§a本世界建筑工具已启用");
         } catch (Throwable t) {
             getLogger().warning("挂建筑权限失败 " + p.getName() + ": " + t);
